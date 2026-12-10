@@ -1,9 +1,11 @@
 # meshpanel configuration. Every key can also be set with an environment
-# variable: MESHPANEL_<SECTION>_<KEY>, e.g. MESHPANEL_SERVER_LISTEN=":8030".
+# variable: MESHPANEL_<SECTION>_<KEY>, e.g. MESHPANEL_SERVER_LISTEN="127.0.0.1:8030".
 
 server:
   # Address meshpanel listens on. Plain HTTP: put your reverse proxy in front.
-  listen: ":8030"
+  # The default answers on this machine only. Use "0.0.0.0:8030" only when the
+  # proxy runs on another host, and firewall the port to that proxy.
+  listen: "127.0.0.1:8030"
   # Dashboard prefix. /register/* and /auth/* are always served at the root.
   base_path: "/admin"
   # The public URL phones use (same as headscale's server_url).
@@ -24,10 +26,20 @@ server:
 headscale:
   # Optional owner-only binary patch updates; configure the root helper first.
   update_enabled: false
+  # Optional owner-only fresh Headscale install from Settings; needs the same
+  # root helper config plus the install line in deploy/headscale-update.sudoers.
+  install_enabled: false
+  # systemd unit shown in Settings (status, owner-only restart button).
+  service: headscale.service
+  # GitHub repository for Headscale releases (default: the official
+  # juanfont/headscale). Must match `repo` in the root helper config.
+  # repo: juanfont/headscale
   # headscale 0.29.x has no HTTP API on its socket: create a key with
   #   headscale apikeys create --expiration 999d
   # and set it here (or api_key_path). With a key, meshpanel uses headscale's
   # REST API at http_url instead of the socket. headscale 0.30+ needs no key.
+  # If neither is set, meshpanel reads /etc/meshpanel/headscale-api-key, which
+  # `meshpanel headscale install` writes.
   # api_key: ""
   # api_key_path: /etc/meshpanel/headscale_api_key
   # headscale's unix socket. meshpanel's user must be in the socket's group.

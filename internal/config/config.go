@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,11 @@ import (
 // ExampleSecret is the placeholder shipped in config.example.yaml. Validate
 // refuses to start with it.
 const ExampleSecret = "change-me-to-a-random-string-of-32-chars-or-more"
+
+// InstalledAPIKeyPath is where Meshpanel's Headscale installer saves the API
+// key for the 0.29 line. Load reads it when no key is configured. Only tests
+// change it.
+var InstalledAPIKeyPath = "/etc/meshpanel/headscale-api-key"
 
 type Config struct {
 	Server    Server    `yaml:"server"`
@@ -47,7 +53,10 @@ type Server struct {
 }
 
 type Headscale struct {
-	UpdateEnabled  bool          `yaml:"update_enabled"` // owner-only installation via the privileged CLI helper
+	UpdateEnabled  bool          `yaml:"update_enabled"`  // owner-only installation via the privileged CLI helper
+	InstallEnabled bool          `yaml:"install_enabled"` // owner-only fresh installation via the privileged CLI helper
+	Service        string        `yaml:"service"`         // systemd unit shown in Settings
+	Repo           string        `yaml:"repo"`            // GitHub repository for Headscale releases; must match the helper's
 	Socket         string        `yaml:"socket"`
 	HTTPURL        string        `yaml:"http_url"`
 	APIKey         string        `yaml:"api_key"`
@@ -99,7 +108,10 @@ type Log struct {
 func Default() *Config {
 	return &Config{
 		Server: Server{
-			Listen:       ":8030",
+			// Loopback only: the panel speaks plain HTTP and trusts the proxy
+			// in front of it, so it must not answer on a public interface
+			// unless the operator asks for that.
+			Listen:       "127.0.0.1:8030",
 			BasePath:     "/admin",
 			CookieSecure: true,
 		},
@@ -107,6 +119,8 @@ func Default() *Config {
 			Socket:         "/var/run/headscale/headscale.sock",
 			HTTPURL:        "http://127.0.0.1:8080",
 			Binary:         "headscale",
+			Service:        "headscale.service",
+			Repo:           "juanfont/headscale",
 			ReloadCommand:  "sudo systemctl reload headscale",
 			RestartCommand: "sudo systemctl restart headscale",
 			PollInterval:   5 * time.Second,
@@ -147,6 +161,11 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	if c.Headscale.APIKey == "" && c.Headscale.APIKeyPath == "" {
+		if key, err := readSecret(InstalledAPIKeyPath); err == nil {
+			c.Headscale.APIKey = key
+		}
+	}
 	if c.Telegram.TokenPath != "" {
 		if c.Telegram.Token, err = readSecret(c.Telegram.TokenPath); err != nil {
 			return nil, err
@@ -169,6 +188,12 @@ func (c *Config) Validate() error {
 	if c.Server.BasePath == "/" {
 		errs = append(errs, errors.New("server.base_path must not be \"/\": /register and /auth live at the root"))
 	}
+	if !serviceRE.MatchString(c.Headscale.Service) {
+		errs = append(errs, errors.New("headscale.service must be a systemd unit name ending in .service"))
+	}
+	if !repoRE.MatchString(c.Headscale.Repo) || strings.Contains(c.Headscale.Repo, "..") {
+		errs = append(errs, errors.New("headscale.repo must be a GitHub owner/name such as juanfont/headscale"))
+	}
 	if c.Headscale.PollInterval < time.Second {
 		errs = append(errs, errors.New("headscale.poll_interval must be at least 1s"))
 	}
@@ -182,6 +207,10 @@ func readSecret(path string) (string, error) {
 	}
 	return strings.TrimSpace(string(b)), nil
 }
+
+var serviceRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service$`)
+
+var repoRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 var durationType = reflect.TypeOf(time.Duration(0))
 

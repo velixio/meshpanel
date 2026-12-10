@@ -60,9 +60,21 @@ func (d *DB) LinkChat(ctx context.Context, accountID, chatID int64, name string)
 	return tx.Commit()
 }
 
+// UnlinkAccount removes an account's Telegram chat and any link tokens it has
+// not used yet, so an open link cannot attach a chat afterwards.
 func (d *DB) UnlinkAccount(ctx context.Context, accountID int64) error {
-	_, err := d.SQL.ExecContext(ctx, `DELETE FROM telegram_links WHERE account_id = ?`, accountID)
-	return err
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM telegram_links WHERE account_id = ?`, accountID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM telegram_link_tokens WHERE account_id = ?`, accountID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *DB) UnlinkChat(ctx context.Context, chatID int64) error {

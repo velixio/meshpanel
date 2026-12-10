@@ -29,6 +29,9 @@ type fakeGitHub struct {
 	sig      []byte
 	noSig    bool
 	redirect string // serve the binary from here instead
+	// listed is the release the signed checksum list was made for; empty
+	// means tag. A different value imitates a replayed older list.
+	listed string
 }
 
 func newFake(t *testing.T, tag string) *fakeGitHub {
@@ -62,9 +65,17 @@ func newFake(t *testing.T, tag string) *fakeGitHub {
 	return f
 }
 
+// resign rebuilds the checksum list the way a release does, naming the bare
+// binary and the versioned archive, and signs it.
 func (f *fakeGitHub) resign() {
 	sum := sha256.Sum256(f.binary)
-	f.sums = hex.EncodeToString(sum[:]) + "  " + assetName() + "\n" + strings.Repeat("0", 64) + "  other_file\n"
+	listed := f.listed
+	if listed == "" {
+		listed = f.tag
+	}
+	arch := strings.TrimPrefix(assetName(), "meshpanel_")
+	f.sums = hex.EncodeToString(sum[:]) + "  " + assetName() + "\n" +
+		strings.Repeat("0", 64) + "  meshpanel_" + strings.TrimPrefix(listed, "v") + "_" + arch + ".tar.gz\n"
 	f.sig = ed25519.Sign(f.priv, []byte(f.sums))
 }
 
@@ -266,5 +277,75 @@ func TestStageSurvivesUntilThePackageCatchesUp(t *testing.T) {
 	execStaged(u.Dir, "0.2.1", f.pub) // the package was upgraded past it
 	if _, err := os.Stat(version); err == nil {
 		t.Fatal("obsolete stage kept")
+	}
+}
+
+// TestInstallRefusesAChecksumListFromAnotherRelease verifies a genuinely
+// signed list cannot be replayed under a newer version number: the list names
+// the release it was made for, and that must be the release being installed.
+// Without this, anyone able to answer the update check could reinstall an old,
+// vulnerable build as "the latest".
+func TestInstallRefusesAChecksumListFromAnotherRelease(t *testing.T) {
+	f := newFake(t, "v9.9.9")
+	f.listed = "v0.2.0"
+	f.resign()
+	u := f.updater(t, "0.3.0")
+	rel, err := u.Latest(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Install(context.Background(), rel); err == nil {
+		t.Fatal("installed v0.2.0's signed files as v9.9.9")
+	}
+	if _, ok := u.Staged(); ok {
+		t.Fatal("a replayed release was staged")
+	}
+}
+
+// TestStagedRefusesARelabelledRelease verifies the version marker in the state
+// directory, which is not signed, cannot make a staged release pass as another
+// one.
+func TestStagedRefusesARelabelledRelease(t *testing.T) {
+	f := newFake(t, "v0.2.0")
+	u := f.updater(t, "0.1.1")
+	rel, _ := u.Latest(context.Background(), true)
+	if err := u.Install(context.Background(), rel); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(u.Dir, "update", "VERSION"), []byte("v9.9.9\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	for _, running := range []string{"0.1.1", "0.2.0"} {
+		if _, tag, err := staged(u.Dir, running, f.pub); err == nil {
+			t.Fatalf("running %s: stage for v0.2.0 verified as %s", running, tag)
+		}
+	}
+}
+
+// TestExecStagedDoesNotLoop verifies a process that was just started from a
+// stage does not start that same stage again when its own version turns out
+// different from the stage's label, while a stage for another release is still
+// taken.
+func TestExecStagedDoesNotLoop(t *testing.T) {
+	for cameFrom, wantSwitch := range map[string]bool{"v0.2.0": false, "v0.1.5": true} {
+		f := newFake(t, "v0.2.0")
+		marker := filepath.Join(t.TempDir(), "ran")
+		f.binary = []byte("#!/bin/sh\necho \"switched from $MESHPANEL_STAGED_UPDATE\" > " + marker + "\n")
+		f.resign()
+		u := f.updater(t, "0.1.1")
+		rel, _ := u.Latest(context.Background(), true)
+		if err := u.Install(context.Background(), rel); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestExecStagedSwitchesToVerifiedBinary$")
+		cmd.Env = append(os.Environ(), "UPDATE_EXEC_DIR="+u.Dir, "UPDATE_EXEC_PUB="+hex.EncodeToString(f.pub), "MESHPANEL_STAGED_UPDATE="+cameFrom)
+		_ = cmd.Run()
+		got, _ := os.ReadFile(marker)
+		if wantSwitch && strings.TrimSpace(string(got)) != "switched from v0.2.0" {
+			t.Errorf("started from %s: the v0.2.0 stage did not take over, marker %q", cameFrom, got)
+		}
+		if !wantSwitch && len(got) != 0 {
+			t.Errorf("started from %s: the same stage was started again, marker %q", cameFrom, got)
+		}
 	}
 }

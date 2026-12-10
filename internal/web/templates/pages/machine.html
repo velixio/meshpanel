@@ -102,10 +102,12 @@
     <section class="card">
       <div class="hd"><h2>Key</h2></div>
       <div class="bd stack">
-        <form method="post" action="{{.Base}}/machines/{{$n.ID}}/expiry">{{template "csrf" .CSRF}}
-          {{if $n.Expiry}}<input type="hidden" name="expiry" value="off"><button class="btn block">{{icon "clock"}}Turn off key expiry</button>
-          {{else}}<input type="hidden" name="expiry" value="on"><button class="btn block">{{icon "clock"}}Turn on key expiry</button>{{end}}
-        </form>
+        {{if $n.Expiry}}{{if $d.CanStopExpiry}}<form method="post" action="{{.Base}}/machines/{{$n.ID}}/expiry">{{template "csrf" .CSRF}}
+          <input type="hidden" name="expiry" value="off"><button class="btn block">{{icon "clock"}}Turn off key expiry</button>
+        </form>{{end}}
+        {{else}}<form method="post" action="{{.Base}}/machines/{{$n.ID}}/expiry">{{template "csrf" .CSRF}}
+          <input type="hidden" name="expiry" value="on"><button class="btn block">{{icon "clock"}}Turn on key expiry</button>
+        </form>{{end}}
         <form method="post" action="{{.Base}}/machines/{{$n.ID}}/expire" hx-confirm="Expire the key for {{$n.DisplayName}}? It disconnects until someone signs in on it again.">{{template "csrf" .CSRF}}
           <button class="btn block">{{icon "power"}}Expire key now</button>
         </form>

@@ -46,6 +46,9 @@
         <div class="row between"><span>Active sessions</span><span>{{len $d.Sessions}}</span></div>
         <hr style="margin:4px 0">
         <form method="post" action="{{.Base}}/people/{{$a.ID}}/sessions">{{template "csrf" .CSRF}}<button class="btn block">{{icon "logout"}}Sign out everywhere</button></form>
+        {{if $d.IsMe}}
+        <p class="help">Change your own password and two-factor under <a href="{{.Base}}/account">My account</a>, where your current password and a code confirm it's you.</p>
+        {{else}}
         <form method="post" action="{{.Base}}/people/{{$a.ID}}/reset2fa" hx-confirm="Reset two-factor for {{$a.Username}}? They must set it up again at next sign-in.">{{template "csrf" .CSRF}}<button class="btn block" {{if not $a.TOTPEnabled}}disabled{{end}}>{{icon "lock"}}Reset two-factor</button></form>
         <p class="help">Resetting two-factor removes the current authenticator and backup codes, signs this person out, and requires setup again at next sign-in.</p>
         <form class="stack" method="post" action="{{.Base}}/people/{{$a.ID}}/password" hx-confirm="Set a new password for {{$a.Username}} and sign them out everywhere?">{{template "csrf" .CSRF}}
@@ -53,6 +56,7 @@
           <p class="help" id="password-help">At least 10 characters. Existing sessions will be signed out.</p>
           <button class="btn">{{icon "key"}}Set password</button>
         </form>
+        {{end}}
         {{if not $d.IsMe}}
         <hr style="margin:4px 0">
         {{if $a.Disabled}}<form method="post" action="{{.Base}}/people/{{$a.ID}}/enable">{{template "csrf" .CSRF}}<button class="btn ok block">Enable account</button></form>

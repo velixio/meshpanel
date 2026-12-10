@@ -92,10 +92,12 @@ func (s *Server) isTrusted(a netip.Addr) bool {
 	return false
 }
 
+// withSession attaches the signed-in identity, if the request carries a valid
+// session cookie, and the client address to the request.
 func (s *Server) withSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), keyIP, s.realIP(r))
-		if c, err := r.Cookie(auth.CookieName); err == nil && !strings.HasPrefix(r.URL.Path, s.base+"/static/") {
+		if c, err := r.Cookie(s.sessionCookieName()); err == nil && !strings.HasPrefix(r.URL.Path, s.base+"/static/") {
 			if sess, acc, err := s.Sessions.Lookup(ctx, c.Value); err == nil {
 				caps := perm.Effective(acc.Role, perm.Cap(acc.ExtraCaps))
 				ctx = context.WithValue(ctx, keyIdentity, &identity{
@@ -107,18 +109,44 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 	})
 }
 
+// hostPrefix is the cookie-name prefix browsers accept only from this exact
+// host, over HTTPS, with Path=/ and no Domain. A sibling subdomain or a
+// plain-HTTP attacker on the network cannot set such a cookie.
+const hostPrefix = "__Host-"
+
+const preCSRFCookie = "mp_csrf"
+
+// sessionCookieName returns the session cookie's name: __Host- prefixed on an
+// HTTPS deployment, plain when cookie_secure is off for a plain-HTTP trial,
+// where browsers would refuse the prefix.
+func (s *Server) sessionCookieName() string {
+	if s.Cfg.Server.CookieSecure {
+		return hostPrefix + auth.CookieName
+	}
+	return auth.CookieName
+}
+
+// csrfCookieName returns the name of the signed-out forms' double-submit
+// cookie, prefixed the same way as the session cookie.
+func (s *Server) csrfCookieName() string {
+	if s.Cfg.Server.CookieSecure {
+		return hostPrefix + preCSRFCookie
+	}
+	return preCSRFCookie
+}
+
+// setSessionCookie hands the browser the session token.
 func (s *Server) setSessionCookie(w http.ResponseWriter, tok string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: auth.CookieName, Value: tok, Path: "/", HttpOnly: true,
+		Name: s.sessionCookieName(), Value: tok, Path: "/", HttpOnly: true,
 		Secure: s.Cfg.Server.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: int(auth.SessionAbsolute.Seconds()),
 	})
 }
 
+// clearSessionCookie removes the session cookie from the browser.
 func (s *Server) clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: "", Path: "/", HttpOnly: true, Secure: s.Cfg.Server.CookieSecure, MaxAge: -1, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: s.sessionCookieName(), Value: "", Path: "/", HttpOnly: true, Secure: s.Cfg.Server.CookieSecure, MaxAge: -1, SameSite: http.SameSiteLaxMode})
 }
-
-const preCSRFCookie = "mp_csrf"
 
 // maxBody bounds request bodies (forms, policies, logo uploads).
 const maxBody = 4 << 20
@@ -129,13 +157,14 @@ func (s *Server) csrfToken(w http.ResponseWriter, r *http.Request) string {
 	if id := who(r); id != nil {
 		return id.Session.CSRF
 	}
-	if c, err := r.Cookie(preCSRFCookie); err == nil && len(c.Value) >= 20 {
+	name := s.csrfCookieName()
+	if c, err := r.Cookie(name); err == nil && len(c.Value) >= 20 {
 		return c.Value
 	}
 	tok := auth.RandomToken(24)
-	http.SetCookie(w, &http.Cookie{Name: preCSRFCookie, Value: tok, Path: "/", HttpOnly: true, Secure: s.Cfg.Server.CookieSecure, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: name, Value: tok, Path: "/", HttpOnly: true, Secure: s.Cfg.Server.CookieSecure, SameSite: http.SameSiteStrictMode})
 	// Make it visible to this same request's render.
-	r.AddCookie(&http.Cookie{Name: preCSRFCookie, Value: tok})
+	r.AddCookie(&http.Cookie{Name: name, Value: tok})
 	return tok
 }
 
@@ -158,7 +187,7 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 		var want string
 		if id := who(r); id != nil {
 			want = id.Session.CSRF
-		} else if c, err := r.Cookie(preCSRFCookie); err == nil {
+		} else if c, err := r.Cookie(s.csrfCookieName()); err == nil {
 			want = c.Value
 		}
 		got := r.Header.Get("X-CSRF-Token")

@@ -20,6 +20,7 @@ import (
 	"github.com/meshpanel/meshpanel/internal/events"
 	"github.com/meshpanel/meshpanel/internal/hs"
 	"github.com/meshpanel/meshpanel/internal/hsconfig"
+	"github.com/meshpanel/meshpanel/internal/hsupdate"
 	"github.com/meshpanel/meshpanel/internal/registration"
 	"github.com/meshpanel/meshpanel/internal/tailnet"
 	"github.com/meshpanel/meshpanel/internal/update"
@@ -96,6 +97,16 @@ type Deps struct {
 	Updater          *update.Updater
 	HeadscaleUpdater *update.Updater
 	InstallHeadscale func(context.Context, string) (string, error)
+	// HeadscaleService reads the Headscale unit's state from systemd.
+	HeadscaleService func(context.Context) (hsupdate.ServiceState, error)
+	// RestartHeadscale restarts Headscale and waits until it is healthy; nil
+	// when no restart command is configured.
+	RestartHeadscale func(context.Context) error
+	// InstallFreshHeadscale runs the privileged installer; nil unless
+	// headscale.install_enabled is set.
+	InstallFreshHeadscale func(context.Context, string, hsupdate.Settings) (string, error)
+	// RestartPanel restarts Meshpanel so it picks up a fresh installation.
+	RestartPanel func()
 }
 
 // WebhookSender delivers one event to one webhook (for "Send test").
@@ -129,6 +140,9 @@ type Server struct {
 	// setupToken gates first-run setup, so whoever reaches the port first
 	// can't claim the owner account. It's printed to the log at startup.
 	setupToken string
+	// accessRecheck is how often an open terminal or event stream confirms
+	// its session and permissions still hold.
+	accessRecheck time.Duration
 }
 
 func New(d Deps) (*Server, error) {

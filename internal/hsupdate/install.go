@@ -1,4 +1,5 @@
-// Package hsupdate manages local Headscale patch upgrades through a root-owned
+// Package hsupdate installs Headscale where none exists, applies local patch
+// upgrades, and reads the service state, all through a root-owned
 // configuration. The web process cannot choose paths, commands or repositories.
 package hsupdate
 
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -31,6 +33,12 @@ type Config struct {
 	BackupDir string `yaml:"backup_dir"`
 	Service   string `yaml:"service"`
 	HealthURL string `yaml:"health_url"`
+	// PanelGroup may read the API key a fresh 0.29 installation creates.
+	// Empty means DefaultPanelGroup.
+	PanelGroup string `yaml:"panel_group"`
+	// Repo is the GitHub repository releases come from. Empty means the
+	// official update.HeadscaleRepo.
+	Repo string `yaml:"repo"`
 }
 
 // Load accepts only root-owned configuration and parent directories that cannot
@@ -86,6 +94,9 @@ func (c Config) Validate() error {
 	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service$`).MatchString(c.Service) {
 		return errors.New("service must be a systemd .service unit name")
 	}
+	if c.Repo != "" && !update.ValidRepo(c.Repo) {
+		return errors.New("repo must be a GitHub owner/name such as juanfont/headscale")
+	}
 	u, err := url.Parse(c.HealthURL)
 	if err != nil || u.Scheme != "http" || u.User != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") || u.Port() == "" {
 		return errors.New("health_url must use the local Headscale HTTP listener")
@@ -102,6 +113,7 @@ func within(parent, path string) bool {
 var versionRE = regexp.MustCompile(`(?:^|\s)(v?\d+\.\d+\.\d+)(?:$|\s)`)
 
 // Current reads the installed binary's version without contacting the panel.
+// Run by root, it executes the binary as the Headscale service's own account.
 func Current(ctx context.Context, c Config) (string, error) {
 	if err := trustedPath(c.Binary); err != nil {
 		return "", err
@@ -114,7 +126,20 @@ func Current(ctx context.Context, c Config) (string, error) {
 	if !ok || stat.Uid != 0 || !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 {
 		return "", errors.New("Headscale binary must be a root-owned regular file, not writable by group or others")
 	}
-	out, err := exec.CommandContext(ctx, c.Binary, "version").CombinedOutput()
+	// As root, hand the binary no more than the service it belongs to has.
+	account := ""
+	if os.Geteuid() == 0 {
+		if account, err = serviceAccount(ctx, SystemctlShow, c.Service); err != nil {
+			return "", err
+		}
+	}
+	who, err := identityFor(account, os.Geteuid(), user.Lookup)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, c.Binary, "version")
+	who.apply(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("Headscale version: %w", err)
 	}
@@ -317,7 +342,7 @@ func Upgrade(ctx context.Context, c Config, want string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	u := update.NewHeadscale(current)
+	u := update.NewHeadscaleFrom(c.Repo, current)
 	rel, err := u.Latest(ctx, true)
 	if err != nil {
 		return "", err

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,12 +17,14 @@ func writeFile(t *testing.T, name, body string) string {
 	return p
 }
 
+// TestLoadDefaults verifies the built-in defaults, including a listener that
+// is reachable from this machine only.
 func TestLoadDefaults(t *testing.T) {
 	c, err := Load("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Server.Listen != ":8030" || c.Server.BasePath != "/admin" {
+	if c.Server.Listen != "127.0.0.1:8030" || c.Server.BasePath != "/admin" {
 		t.Fatalf("server defaults: %+v", c.Server)
 	}
 	if c.Headscale.Socket != "/var/run/headscale/headscale.sock" || c.Headscale.HTTPURL != "http://127.0.0.1:8080" {
@@ -109,5 +112,32 @@ func TestAPIKeyFromFile(t *testing.T) {
 	c, _ = Load("")
 	if c.Headscale.APIKey != "from-env" {
 		t.Fatalf("env: %q", c.Headscale.APIKey)
+	}
+}
+
+// TestInstalledAPIKeyFallback checks that the installer's key file is used only
+// when no key is configured.
+func TestInstalledAPIKeyFallback(t *testing.T) {
+	old := InstalledAPIKeyPath
+	t.Cleanup(func() { InstalledAPIKeyPath = old })
+	InstalledAPIKeyPath = writeFile(t, "key", "hskey-api-installed\n")
+	c, err := Load("")
+	if err != nil || c.Headscale.APIKey != "hskey-api-installed" {
+		t.Fatalf("fallback: %q %v", c.Headscale.APIKey, err)
+	}
+	c, err = Load(writeFile(t, "c.yaml", "headscale:\n  api_key: configured\n"))
+	if err != nil || c.Headscale.APIKey != "configured" {
+		t.Fatalf("configured key overridden: %q %v", c.Headscale.APIKey, err)
+	}
+	if Default().Headscale.Repo != "juanfont/headscale" {
+		t.Fatal("default release repository is not the official one")
+	}
+	bad := Default()
+	bad.Headscale.Repo = "../x"
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "headscale.repo") {
+		t.Fatalf("accepted bad repo: %v", err)
+	}
+	if err := Default().Validate(); err == nil || !strings.Contains(err.Error(), "session_secret") || strings.Contains(err.Error(), "headscale.service") || strings.Contains(err.Error(), "headscale.repo") {
+		t.Fatalf("default service rejected: %v", err)
 	}
 }

@@ -379,6 +379,8 @@ func (s *Server) ensureHSUser(ctx context.Context, name, display string) error {
 
 // ---------- TOTP enrollment ----------
 
+// enrollPage shows the authenticator secret to scan: the account's first one,
+// or the replacement this session staged after confirming a move.
 func (s *Server) enrollPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := who(r)
@@ -387,28 +389,29 @@ func (s *Server) enrollPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acc := id.Account
-	reset := r.URL.Query().Get("reset") == "1" && id.Session.MFAOK
+	reset := r.URL.Query().Get("reset") == "1" && id.Session.MFAOK && acc.TOTPEnabled
 	if acc.TOTPEnabled && !reset {
 		http.Redirect(w, r, s.base+"/", http.StatusFound)
 		return
 	}
-	if acc.TOTPSecret == "" || (reset && r.URL.Query().Get("keep") == "") {
-		secret, _ := auth.NewTOTPSecret(s.brand(ctx).Name, acc.Username)
-		sealed := auth.SealSecret(secret)
-		if reset {
-			// Stage the new secret without disabling the old one yet.
-			_ = s.DB.SetSetting(ctx, fmt.Sprintf("pending_totp.%d", acc.ID), sealed)
-		} else {
-			acc.TOTPSecret = sealed
+	var secret string
+	if reset {
+		// Only My account stages a replacement, after the password and a
+		// current code: opening this page never creates or reveals one.
+		if secret = auth.OpenSecret(s.pendingTOTP(ctx, id)); secret == "" {
+			s.done(w, r, s.base+"/account", "danger", "Confirm your password and a current code under Two-factor first.")
+			return
+		}
+	} else {
+		if acc.TOTPSecret == "" {
+			fresh, _ := auth.NewTOTPSecret(s.brand(ctx).Name, acc.Username)
+			acc.TOTPSecret = auth.SealSecret(fresh)
 			if err := s.DB.UpdateAccount(ctx, acc); err != nil {
 				s.renderError(w, r, 500, "Something went wrong", internal(err))
 				return
 			}
 		}
-	}
-	secret := auth.OpenSecret(acc.TOTPSecret)
-	if reset {
-		secret = auth.OpenSecret(s.DB.GetSetting(ctx, fmt.Sprintf("pending_totp.%d", acc.ID)))
+		secret = auth.OpenSecret(acc.TOTPSecret)
 	}
 	uri := "otpauth://totp/" + url.PathEscape(s.brand(ctx).Name) + ":" + url.PathEscape(acc.Username) +
 		"?secret=" + secret + "&issuer=" + url.QueryEscape(s.brand(ctx).Name) + "&algorithm=SHA1&digits=6&period=30"
@@ -418,6 +421,8 @@ func (s *Server) enrollPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "enroll", p)
 }
 
+// enrollPost verifies the first code from a new authenticator and turns it on,
+// for a first enrollment or for a move this session confirmed.
 func (s *Server) enrollPost(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := who(r)
@@ -434,16 +439,21 @@ func (s *Server) enrollPost(w http.ResponseWriter, r *http.Request) {
 	}
 	reset := id.Session.MFAOK && acc.TOTPEnabled
 	secret := acc.TOTPSecret
-	pendingKey := fmt.Sprintf("pending_totp.%d", acc.ID)
+	pendingKey := pendingTOTPKey(acc.ID)
 	if reset {
-		secret = s.DB.GetSetting(ctx, pendingKey)
+		if secret = s.pendingTOTP(ctx, id); secret == "" {
+			s.done(w, r, s.base+"/account", "danger", "That two-factor move expired. Confirm your password and a current code again.")
+			return
+		}
 	}
 	key := "2fa:" + acc.Username
 	allowed, _ := s.Limiter.Acquire(key)
 	step, valid := auth.ValidateTOTPStep(secret, r.PostFormValue("code"), time.Now())
 	if allowed && valid && secret != "" {
-		// Each code works once, here as at sign-in.
-		if fresh, err := s.DB.UseTOTPStep(ctx, acc.ID, step); err != nil || !fresh {
+		// Each code works once, here as at sign-in. A move checks a brand-new
+		// secret, so a step already used with the old one is not a replay; the
+		// step is still recorded so this code cannot sign in afterwards.
+		if fresh, err := s.DB.UseTOTPStep(ctx, acc.ID, step); err != nil || (!fresh && !reset) {
 			valid = false
 		}
 	}
@@ -454,7 +464,6 @@ func (s *Server) enrollPost(w http.ResponseWriter, r *http.Request) {
 		q := url.Values{"next": {r.PostFormValue("next")}}
 		if reset {
 			q.Set("reset", "1")
-			q.Set("keep", "1")
 		}
 		s.done(w, r, s.base+"/2fa/enroll?"+q.Encode(), "danger", "That code didn't match. Scan the QR code again and enter the current code.")
 		return
@@ -466,6 +475,10 @@ func (s *Server) enrollPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.DB.SetSetting(ctx, pendingKey, "")
+	if reset {
+		// Whoever else holds a session for this account loses it with the old authenticator.
+		_ = s.DB.DeleteSessionsFor(ctx, acc.ID, id.Session.ID)
+	}
 	codes, err := auth.NewBackupCodes(ctx, s.DB, acc.ID)
 	if err != nil {
 		s.renderError(w, r, 500, "Something went wrong", internal(err))

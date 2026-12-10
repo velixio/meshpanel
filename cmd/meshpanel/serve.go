@@ -25,6 +25,7 @@ import (
 	"github.com/meshpanel/meshpanel/internal/events"
 	"github.com/meshpanel/meshpanel/internal/hs"
 	"github.com/meshpanel/meshpanel/internal/hsconfig"
+	"github.com/meshpanel/meshpanel/internal/hsupdate"
 	"github.com/meshpanel/meshpanel/internal/notify"
 	"github.com/meshpanel/meshpanel/internal/registration"
 	"github.com/meshpanel/meshpanel/internal/tailnet"
@@ -248,17 +249,18 @@ func runServe(args []string) error {
 	hooks := webhook.New(d)
 	deps.Webhooks = hooks
 	restart := make(chan struct{})
+	var restartOnce sync.Once
+	restartPanel := func() { restartOnce.Do(func() { close(restart) }) }
 	if cfg.Update.Enabled {
 		up := update.New(cfg.Update.Repo, stateDir, version)
-		var once sync.Once
-		up.Restart = func() { once.Do(func() { close(restart) }) }
+		up.Restart = restartPanel
 		deps.Updater = up
 	}
 	if sshMgr != nil {
 		deps.SSH = sshMgr
 		deps.SessionNodes = sessionKeys
 	}
-	deps.HeadscaleUpdater = update.NewHeadscale("")
+	deps.HeadscaleUpdater = update.NewHeadscaleFrom(cfg.Headscale.Repo, "")
 	if cfg.Headscale.UpdateEnabled {
 		deps.InstallHeadscale = func(ctx context.Context, tag string) (string, error) {
 			cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit", "meshpanel-headscale-update", "/usr/bin/meshpanel", "headscale", "update", "--from-ui")
@@ -269,6 +271,27 @@ func runServe(args []string) error {
 			}
 			return strings.TrimSpace(string(out)), nil
 		}
+	}
+	service := cfg.Headscale.Service
+	deps.HeadscaleService = func(ctx context.Context) (hsupdate.ServiceState, error) {
+		return hsupdate.ReadService(ctx, hsupdate.SystemctlShow, service)
+	}
+	if applier != nil && cfg.Headscale.RestartCommand != "" {
+		deps.RestartHeadscale = applier.Restart
+	}
+	if cfg.Headscale.InstallEnabled {
+		deps.InstallFreshHeadscale = func(ctx context.Context, tag string, s hsupdate.Settings) (string, error) {
+			cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit", "meshpanel-headscale-install", "/usr/bin/meshpanel", "headscale", "install", "--from-ui")
+			cmd.Stdin = strings.NewReader(tag + "\n" + s.ServerURL + "\n" + s.BaseDomain + "\n")
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("Headscale install helper: %w: %s", err, strings.TrimSpace(string(out)))
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		// A fresh install may create the API key and the headscale binary the
+		// configuration test uses; both are read at startup.
+		deps.RestartPanel = restartPanel
 	}
 	srv, err := web.New(deps)
 	if err != nil {

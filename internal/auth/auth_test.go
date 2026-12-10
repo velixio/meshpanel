@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -198,5 +199,151 @@ func TestLimiterAcquireCountsInFlight(t *testing.T) {
 	}
 	if ok, _ := l.Acquire("k"); ok {
 		t.Fatal("a second parallel attempt past the free ones was allowed")
+	}
+}
+
+// TestBackupCodesResistOfflineGuessing verifies new backup codes carry 16
+// characters from the 31-letter alphabet (about 79 bits), so a copied database
+// of their hashes cannot be searched, and that they are all different.
+func TestBackupCodesResistOfflineGuessing(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	a, _ := d.CreateAccount(ctx, db.Account{Username: "ravi", Role: "member"})
+	codes, err := NewBackupCodes(ctx, d, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shape := regexp.MustCompile(`^[a-hjkmnp-z2-9]{4}(-[a-hjkmnp-z2-9]{4}){3}$`)
+	seen := map[string]bool{}
+	for _, c := range codes {
+		if !shape.MatchString(c) {
+			t.Fatalf("backup code %q is not four groups of four", c)
+		}
+		if seen[c] {
+			t.Fatalf("backup code %q issued twice", c)
+		}
+		seen[c] = true
+	}
+}
+
+// TestOlderBackupCodesStillWork verifies a 10-character code issued before the
+// format grew is still accepted until the person regenerates their codes.
+func TestOlderBackupCodesStillWork(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	a, _ := d.CreateAccount(ctx, db.Account{Username: "ravi", Role: "member"})
+	if err := d.ReplaceBackupCodes(ctx, a.ID, []string{HashToken("abcdefghjk")}); err != nil {
+		t.Fatal(err)
+	}
+	if !UseBackupCode(ctx, d, a.ID, "ABCDE-FGHJK") {
+		t.Fatal("older backup code rejected")
+	}
+}
+
+// sessionsAt returns a session store on a fresh database whose clock the test
+// moves through the returned pointer.
+func sessionsAt(t *testing.T) (*db.DB, *Sessions, *time.Time) {
+	t.Helper()
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	now := time.Unix(2_000_000_000, 0)
+	s := NewSessions(d)
+	s.now = func() time.Time { return now }
+	return d, s, &now
+}
+
+// TestAdminSessionsExpireSooner verifies a forgotten session of someone who
+// manages accounts dies after a day idle, while a member's lasts the week.
+func TestAdminSessionsExpireSooner(t *testing.T) {
+	d, s, now := sessionsAt(t)
+	ctx := context.Background()
+	boss, _ := d.CreateAccount(ctx, db.Account{Username: "boss", Role: "owner"})
+	ravi, _ := d.CreateAccount(ctx, db.Account{Username: "ravi", Role: "member"})
+	bossTok, _ := s.Create(ctx, boss.ID, "", "", true)
+	raviTok, _ := s.Create(ctx, ravi.ID, "", "", true)
+	*now = now.Add(23 * time.Hour)
+	if _, _, err := s.Lookup(ctx, bossTok); err != nil {
+		t.Fatalf("owner session idle for 23h: %v", err)
+	}
+	*now = now.Add(25 * time.Hour)
+	if _, _, err := s.Lookup(ctx, bossTok); err != ErrNoSession {
+		t.Fatalf("owner session idle for 25h is still valid: %v", err)
+	}
+	if _, _, err := s.Lookup(ctx, raviTok); err != nil {
+		t.Fatalf("member session idle for 2 days: %v", err)
+	}
+}
+
+// TestAdminSessionAbsoluteLimit verifies an owner signs in again after 7 days
+// even when the session never went idle.
+func TestAdminSessionAbsoluteLimit(t *testing.T) {
+	d, s, now := sessionsAt(t)
+	ctx := context.Background()
+	boss, _ := d.CreateAccount(ctx, db.Account{Username: "boss", Role: "owner"})
+	tok, _ := s.Create(ctx, boss.ID, "", "", true)
+	for hours := 12; hours <= 6*24+12; hours += 12 {
+		*now = now.Add(12 * time.Hour)
+		if _, _, err := s.Lookup(ctx, tok); err != nil {
+			t.Fatalf("owner session at %dh: %v", hours, err)
+		}
+	}
+	*now = now.Add(13 * time.Hour) // 7 days and 1 hour after sign-in
+	if _, _, err := s.Lookup(ctx, tok); err != ErrNoSession {
+		t.Fatalf("owner session older than 7 days is still valid: %v", err)
+	}
+}
+
+// TestCheckFollowsRevocation verifies Check, which long-lived connections use
+// to learn they must close, stops vouching for a session once it is revoked,
+// past its lifetime, or its account is disabled.
+func TestCheckFollowsRevocation(t *testing.T) {
+	d, s, now := sessionsAt(t)
+	ctx := context.Background()
+	ravi, _ := d.CreateAccount(ctx, db.Account{Username: "ravi", Role: "member"})
+	open := func() string {
+		tok, err := s.Create(ctx, ravi.ID, "", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return HashToken(tok)
+	}
+
+	id := open()
+	if acc, err := s.Check(ctx, id); err != nil || acc.Username != "ravi" {
+		t.Fatalf("check of a live session: %v", err)
+	}
+	if err := s.Revoke(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Check(ctx, id); err != ErrNoSession {
+		t.Fatalf("check of a revoked session: %v", err)
+	}
+
+	id = open()
+	if err := d.SetDisabled(ctx, ravi.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Check(ctx, id); err != ErrNoSession {
+		t.Fatalf("check for a disabled account: %v", err)
+	}
+	if err := d.SetDisabled(ctx, ravi.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	id = open()
+	*now = now.Add(SessionAbsolute + time.Hour)
+	if _, err := s.Check(ctx, id); err != ErrNoSession {
+		t.Fatalf("check of a session past its lifetime: %v", err)
 	}
 }

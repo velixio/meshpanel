@@ -7,4 +7,18 @@ config_dir: /etc/headscale
 data_dir: /var/lib/headscale
 backup_dir: /var/lib/headscale-backups
 service: headscale.service
-health_url: http://127.0.0.1:8045/health
+# Port and host of this URL are also used as listen_addr when `meshpanel
+# headscale install` creates a fresh config. Meshpanel's default
+# headscale.http_url is http://127.0.0.1:8080, so keep port 8080 here unless
+# you change both.
+health_url: http://127.0.0.1:8080/health
+# Fresh installs only: group allowed to read /etc/meshpanel/headscale-api-key
+# (root:<panel_group> 0640). Must match the group Meshpanel runs as.
+# Optional; default meshpanel.
+# panel_group: meshpanel
+# Optional: GitHub repository releases come from. Default and recommended:
+# the official juanfont/headscale. Installs and updates always use the latest
+# stable release of this repository, downloaded from GitHub over HTTPS and
+# checked against its checksums.txt. If you change it, set the same value as
+# headscale.repo in Meshpanel's config.
+# repo: juanfont/headscale

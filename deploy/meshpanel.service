@@ -30,6 +30,15 @@ RestrictSUIDSGID=no
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+# Hide other users' processes, and keep every file meshpanel creates (database,
+# backups, staged updates) private to its own user.
+ProtectProc=invisible
+UMask=0077
 # AF_NETLINK: the optional tailnet agent / browser SSH watch network changes.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # Permit sudo to switch identity and initialize auditing. These are a ceiling,
