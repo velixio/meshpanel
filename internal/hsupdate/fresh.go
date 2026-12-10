@@ -218,8 +218,11 @@ RestartSec=5
 WorkingDirectory=` + c.DataDir + `
 RuntimeDirectory=headscale
 RuntimeDirectoryMode=0750
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+UMask=0027
+# Headscale listens on unprivileged local ports behind the reverse proxy, so it
+# needs no capabilities. Binding a port below 1024 directly needs
+# AmbientCapabilities=CAP_NET_BIND_SERVICE in a drop-in.
+CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=` + c.DataDir + `
@@ -228,9 +231,21 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
 LockPersonality=yes
+MemoryDenyWriteExecute=yes
 RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 
 [Install]
 WantedBy=multi-user.target
