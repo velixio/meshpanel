@@ -66,7 +66,10 @@ type Updater struct {
 	Current string
 	Key     ed25519.PublicKey
 	API     string
-	HTTP    *http.Client
+	// Raw is the base URL for files in the repository at a release tag
+	// (raw.githubusercontent.com). Only tests change it.
+	Raw  string
+	HTTP *http.Client
 	// Restart asks the running server to shut down and start again. It is
 	// called after a successful Install.
 	Restart func()
@@ -94,7 +97,7 @@ func New(repo, dir, current string) *Updater {
 	if repo == "" {
 		repo = DefaultRepo
 	}
-	u := &Updater{Repo: repo, Dir: dir, Current: current, Key: PublicKey(), API: "https://api.github.com", AllowURL: githubOnly}
+	u := &Updater{Repo: repo, Dir: dir, Current: current, Key: PublicKey(), API: "https://api.github.com", Raw: "https://raw.githubusercontent.com", AllowURL: githubOnly}
 	u.HTTP = &http.Client{
 		Timeout: 10 * time.Minute,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {

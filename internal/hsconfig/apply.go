@@ -149,3 +149,18 @@ func (a *Applier) ApplyPolicyFile(ctx context.Context, path, content string) err
 	}
 	return nil
 }
+
+// Restart restarts headscale with the configured restart command and waits
+// until it is healthy. It holds the same lock as configuration changes, so a
+// restart never interleaves with an apply and its rollback.
+func (a *Applier) Restart(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.RestartCmd == "" {
+		return errors.New("headscale.restart_command is not set")
+	}
+	if err := a.Run(ctx, a.RestartCmd); err != nil {
+		return fmt.Errorf("restarting headscale: %w", err)
+	}
+	return a.waitHealthy(ctx)
+}

@@ -1,4 +1,5 @@
-// Package hsupdate manages local Headscale patch upgrades through a root-owned
+// Package hsupdate installs Headscale where none exists, applies local patch
+// upgrades, and reads the service state, all through a root-owned
 // configuration. The web process cannot choose paths, commands or repositories.
 package hsupdate
 
@@ -31,6 +32,12 @@ type Config struct {
 	BackupDir string `yaml:"backup_dir"`
 	Service   string `yaml:"service"`
 	HealthURL string `yaml:"health_url"`
+	// PanelGroup may read the API key a fresh 0.29 installation creates.
+	// Empty means DefaultPanelGroup.
+	PanelGroup string `yaml:"panel_group"`
+	// Repo is the GitHub repository releases come from. Empty means the
+	// official update.HeadscaleRepo.
+	Repo string `yaml:"repo"`
 }
 
 // Load accepts only root-owned configuration and parent directories that cannot
@@ -85,6 +92,9 @@ func (c Config) Validate() error {
 	}
 	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service$`).MatchString(c.Service) {
 		return errors.New("service must be a systemd .service unit name")
+	}
+	if c.Repo != "" && !update.ValidRepo(c.Repo) {
+		return errors.New("repo must be a GitHub owner/name such as juanfont/headscale")
 	}
 	u, err := url.Parse(c.HealthURL)
 	if err != nil || u.Scheme != "http" || u.User != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") || u.Port() == "" {
@@ -317,7 +327,7 @@ func Upgrade(ctx context.Context, c Config, want string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	u := update.NewHeadscale(current)
+	u := update.NewHeadscaleFrom(c.Repo, current)
 	rel, err := u.Latest(ctx, true)
 	if err != nil {
 		return "", err

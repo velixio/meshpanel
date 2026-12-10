@@ -25,6 +25,8 @@ Usage:
   meshpanel doctor  [-c config.yaml]           check the installation
   meshpanel update  [-c config.yaml] [--check] download a signed update, or check only
   meshpanel headscale update [--check] [-c …] update a local Headscale installation
+  meshpanel headscale install --server-url URL [--base-domain D] [-c …]
+                                               install Headscale where none exists
   meshpanel version
 
 The config path defaults to $MESHPANEL_CONFIG, then /etc/meshpanel/config.yaml

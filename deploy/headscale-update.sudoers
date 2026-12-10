@@ -3,3 +3,7 @@
 # from stdin and independently checked against upstream by the root helper.
 # A transient service runs outside Meshpanel's ProtectSystem=strict sandbox.
 meshpanel ALL=(root) NOPASSWD: /usr/bin/systemd-run --quiet --wait --pipe --collect --unit meshpanel-headscale-update /usr/bin/meshpanel headscale update --from-ui
+# Optional: fresh Headscale install from Settings (headscale.install_enabled).
+# Same restrictions as above. Owner-confirmed inputs (server URL, base domain)
+# are read from stdin and validated by the root helper.
+meshpanel ALL=(root) NOPASSWD: /usr/bin/systemd-run --quiet --wait --pipe --collect --unit meshpanel-headscale-install /usr/bin/meshpanel headscale install --from-ui

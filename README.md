@@ -87,7 +87,7 @@ People who are allowed to approve their own devices skip the wait.
   - **0.29.x (the current release):** meshpanel uses headscale's REST API at `headscale.http_url` with an API key: `headscale apikeys create --expiration 999d`, then set `headscale.api_key` (or `api_key_path`) in meshpanel's config. Without a key it refuses to start and says so.
   - **0.30 and `main` builds:** meshpanel uses headscale's local unix socket, which needs no API key.
   - Older than 0.29 is not supported.
-- meshpanel runs **on the same machine** as headscale.
+- meshpanel runs **on the same machine** as headscale. If the server has no headscale yet, [install it from the UI or CLI](#installing-headscale-from-the-ui-or-cli) after installing meshpanel.
 - A reverse proxy (Caddy, nginx, …) that already terminates HTTPS for headscale. meshpanel serves plain HTTP on port 8030.
 
 ## Quick start
@@ -99,6 +99,9 @@ sudo dpkg -i meshpanel_*_amd64.deb       # or: rpm -i meshpanel_*.rpm
 #    curl -Lo meshpanel https://github.com/velixio/meshpanel/releases/latest/download/meshpanel_linux_amd64
 #    sudo install -m 0755 meshpanel /usr/bin/meshpanel
 #    curl -LO https://github.com/velixio/meshpanel/releases/latest/download/config.example.yaml
+
+#    No headscale on this server yet? The package still creates the headscale
+#    group meshpanel.service needs; install headscale as described below.
 
 # 2. Configure
 sudoedit /etc/meshpanel/config.yaml      # set public_url (session_secret is generated if unset)
@@ -271,6 +274,54 @@ is reported after installation. If startup or health checks fail, inspect the
 Headscale journal and the backup before recovery. The helper does not automatically
 downgrade a potentially migrated database. UI update actions are recorded in the
 audit log. A browser disconnect does not cancel the installation once started.
+
+### Installing Headscale from the UI or CLI
+
+On a server without Headscale, owners can install it from **Settings** (when
+`headscale.install_enabled: true`) or from the CLI. The installer refuses to run
+if a Headscale binary, `config.yaml`, systemd unit or non-empty data directory
+already exists. It uses the same root-owned helper config as updates,
+`/etc/meshpanel/headscale-update.yaml`, set up as described above (the
+`panel_group` field, default `meshpanel`, is new and optional).
+
+```bash
+sudo meshpanel headscale install --server-url https://hs.example.com \
+  [--base-domain tailnet.internal] [-c /etc/meshpanel/headscale-update.yaml]
+```
+
+It always installs the latest stable release from the official
+[`juanfont/headscale`](https://github.com/juanfont/headscale) GitHub repository
+by default. A different GitHub repository can be set with `repo` in the helper
+config and `headscale.repo` in Meshpanel's config (both must match); updates
+use the same source. It downloads the release and its checksums,
+builds `config.yaml` from that release's own `config-example.yaml` (your
+`server_url`, `dns.base_domain`, SQLite paths under `data_dir`, and a unix
+socket at `/var/run/headscale/headscale.sock` with mode `0770`), creates the
+`headscale` user and group if missing, writes `/etc/systemd/system/<service>`,
+enables and starts it, and waits for the health check.
+
+- **Port:** the host and port of the helper's `health_url` become Headscale's
+  `listen_addr`. They must match Meshpanel's `headscale.http_url` (default
+  `http://127.0.0.1:8080`, which is why the example helper config uses it).
+- **API key (0.29 line):** the installer creates one and saves it to
+  `/etc/meshpanel/headscale-api-key` (`root:<panel_group>`, mode 0640).
+  Meshpanel reads that file when neither `headscale.api_key` nor `api_key_path`
+  is set. After a UI install Meshpanel restarts itself to pick it up; after a CLI
+  install run `sudo systemctl restart meshpanel`.
+- **UI install:** install the `meshpanel headscale install --from-ui` line from
+  `headscale-update.sudoers` (same paths as the update line above) as
+  `/etc/sudoers.d/meshpanel-headscale-update` (or add it to that file), and set
+  `headscale.install_enabled: true`.
+- **Not handled:** your domain, DNS record, HTTPS and reverse proxy. Point
+  `server_url` at the public address your proxy will serve.
+
+### Headscale status and restart
+
+Settings shows the Headscale service (`headscale.service`, the unit name),
+read with unprivileged `systemctl show`: installed, active and sub state,
+enabled, since, and restart count. Owners also get a **Restart Headscale**
+button. It runs `headscale.restart_command` (see [deploy/sudoers](deploy/sudoers))
+and waits for Headscale's health check.
 
 ## How device approval works
 

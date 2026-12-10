@@ -26,6 +26,50 @@
     </div>
   </section>
 
+  <section class="card" id="headscale-service">
+    {{$v := $d.Service}}
+    <div class="hd"><h2>Headscale service</h2>{{if $v.Known}}{{if not $v.State.Installed}}<span class="badge warn">not installed</span>{{else if $v.State.Running}}<span class="badge ok"><span class="dot on"></span>{{$v.State.Sub}}</span>{{else}}<span class="badge danger">{{$v.State.Active}}</span>{{end}}{{end}}</div>
+    <div class="bd stack">
+      {{if $v.Err}}<div class="banner danger" role="alert">{{icon "alert"}}<div>Could not read the service state: {{$v.Err}}</div></div>{{end}}
+      {{if and $v.Known $v.State.Installed}}
+      <dl class="kv">
+        <dt>Unit</dt><dd class="mono small">{{$v.Unit}}</dd>
+        <dt>State</dt><dd>{{$v.State.Active}} ({{$v.State.Sub}})</dd>
+        <dt>Starts at boot</dt><dd>{{if eq $v.State.Enabled "enabled"}}yes{{else}}{{$v.State.Enabled}}{{end}}</dd>
+        {{if and $v.State.Running (not $v.State.Since.IsZero)}}<dt>Running since</dt><dd>{{ago $v.State.Since}}</dd>{{end}}
+        <dt>Automatic restarts</dt><dd>{{$v.State.Restarts}}</dd>
+      </dl>
+      {{if has .Caps "owner"}}
+        {{if $v.CanRestart}}
+        <form method="post" action="{{.Base}}/settings/headscale_restart" hx-disabled-elt="find button" hx-confirm="Restart Headscale? Connected devices keep working, but sign-ins and changes pause for a few seconds until Headscale is healthy again.">{{template "csrf" .CSRF}}
+          <button class="btn">{{icon "refresh"}}Restart Headscale</button>
+        </form>
+        {{else}}<p class="help">Restarting needs headscale.restart_command in meshpanel's config.</p>{{end}}
+      {{end}}
+      {{end}}
+      {{if and $v.CanInstall (has .Caps "owner")}}
+        <p>Headscale is not installed on this server. Meshpanel can install the latest release, write its configuration and start it as a service. You still need a domain with HTTPS pointing at this server, and a reverse proxy as described in the README.</p>
+        {{if not $v.InstallOn}}
+        <p class="help">Installation is not enabled. Ask your server administrator to install the Headscale helper and set headscale.install_enabled.</p>
+        {{else if not $v.Latest}}
+        <form method="post" action="{{.Base}}/settings/headscale_install_check" hx-disabled-elt="find button">{{template "csrf" .CSRF}}<button class="btn">Check latest Headscale release</button></form>
+        {{else if $v.InstallWhy}}
+        <div class="banner info">{{icon "info"}}<div>Headscale {{$v.Latest}}: {{$v.InstallWhy}}</div></div>
+        {{else}}
+        <form method="post" class="stack" action="{{.Base}}/settings/headscale_install" hx-disabled-elt="find button" hx-confirm="Install Headscale {{$v.Latest}}? Meshpanel downloads it from GitHub, checks its checksum, writes /etc/headscale/config.yaml and a systemd service, and starts it. Meshpanel restarts afterwards. This may take a few minutes.">{{template "csrf" .CSRF}}
+          <input type="hidden" name="tag" value="{{$v.Latest}}">
+          <label class="field">Server URL <span class="help">The https address phones and laptops use to reach Headscale.</span>
+            <input type="url" name="server_url" required placeholder="https://headscale.example.com" value="{{$v.ServerURL}}"></label>
+          <label class="field">MagicDNS domain <span class="help">Devices get names like laptop.<i>this-domain</i>. It must differ from the server's domain.</span>
+            <input type="text" name="base_domain" required value="{{$v.BaseDomain}}"></label>
+          <button class="btn primary">{{icon "zap"}}Install Headscale {{$v.Latest}}</button>
+          <p class="update-progress help" role="status">Downloading, installing and starting Headscale…</p>
+        </form>
+        {{end}}
+      {{end}}
+    </div>
+  </section>
+
   {{if and $d.Update.On (has .Caps "owner")}}
   <section class="card">
     <div class="hd"><h2>{{icon "zap"}} Updates</h2>{{if $d.Update.Newer}}<span class="badge warn">{{$d.Update.Latest.Version}} available</span>{{else if $d.Update.Latest}}<span class="badge ok">up to date</span>{{end}}</div>

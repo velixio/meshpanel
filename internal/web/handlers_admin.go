@@ -127,6 +127,7 @@ type settingsData struct {
 	Update           updateView
 	HeadscaleUpdate  updateView
 	HeadscaleInstall bool
+	Service          serviceView
 	DatabaseError    string
 	DatabaseRecovery string
 }
@@ -205,6 +206,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 			d.HeadscaleUpdate.CheckErr = friendly(err)
 		}
 	}
+	d.Service = s.headscaleServiceView(ctx)
 	if s.HSConfig != nil {
 		d.ConfigPath, d.ConfigWritable = s.HSConfig.Path, s.HSConfig.Writable()
 	}
@@ -273,6 +275,12 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 		s.ok(w, r, here, "Branding saved.")
 	case "headscale_update_check", "headscale_update_install":
 		s.headscaleUpdatePost(w, r, here)
+	case "headscale_restart":
+		s.headscaleRestartPost(w, r, here)
+	case "headscale_install_check":
+		s.headscaleInstallCheckPost(w, r, here)
+	case "headscale_install":
+		s.headscaleInstallPost(w, r, here)
 	case "update_check", "update_install":
 		s.updatePost(w, r, here)
 	case "devices":

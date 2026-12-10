@@ -68,7 +68,11 @@ func (f *fakeHS) CreateUser(_ context.Context, name, _, _ string) (hs.User, erro
 	return u, nil
 }
 
-type fakePoller struct{ nodes []hs.Node }
+// fakePoller serves fixed nodes; down makes Headscale look unreachable.
+type fakePoller struct {
+	nodes []hs.Node
+	down  bool
+}
 
 func (p *fakePoller) Snapshot() []hs.Node { return p.nodes }
 func (p *fakePoller) Users() []hs.User {
@@ -82,7 +86,9 @@ func (p *fakePoller) Node(id string) (hs.Node, bool) {
 	}
 	return hs.Node{}, false
 }
-func (p *fakePoller) Healthy() bool    { return true }
+
+// Healthy reports the configured reachability.
+func (p *fakePoller) Healthy() bool    { return !p.down }
 func (p *fakePoller) LastError() error { return nil }
 func (p *fakePoller) Refresh()         {}
 

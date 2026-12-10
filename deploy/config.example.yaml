@@ -24,10 +24,20 @@ server:
 headscale:
   # Optional owner-only binary patch updates; configure the root helper first.
   update_enabled: false
+  # Optional owner-only fresh Headscale install from Settings; needs the same
+  # root helper config plus the install line in deploy/headscale-update.sudoers.
+  install_enabled: false
+  # systemd unit shown in Settings (status, owner-only restart button).
+  service: headscale.service
+  # GitHub repository for Headscale releases (default: the official
+  # juanfont/headscale). Must match `repo` in the root helper config.
+  # repo: juanfont/headscale
   # headscale 0.29.x has no HTTP API on its socket: create a key with
   #   headscale apikeys create --expiration 999d
   # and set it here (or api_key_path). With a key, meshpanel uses headscale's
   # REST API at http_url instead of the socket. headscale 0.30+ needs no key.
+  # If neither is set, meshpanel reads /etc/meshpanel/headscale-api-key, which
+  # `meshpanel headscale install` writes.
   # api_key: ""
   # api_key_path: /etc/meshpanel/headscale_api_key
   # headscale's unix socket. meshpanel's user must be in the socket's group.
