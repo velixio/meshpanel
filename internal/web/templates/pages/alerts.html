@@ -63,7 +63,11 @@
           <a class="btn ghost sm" href="{{.Base}}/alerts">I've linked it, refresh</a>
         {{else}}
           <p class="muted">Get approvals and alerts in Telegram, with buttons to approve devices.</p>
-          <form method="post" action="{{.Base}}/alerts/telegram/link">{{template "csrf" .CSRF}}<button class="btn primary block">{{icon "link"}}Link Telegram</button></form>
+          <form class="stack" method="post" action="{{.Base}}/alerts/telegram/link">{{template "csrf" .CSRF}}
+            <input type="text" name="username" value="{{.Me.Username}}" autocomplete="username" hidden>
+            <label class="field">Your password<input class="input" type="password" name="current" autocomplete="current-password" required></label>
+            <button class="btn primary block">{{icon "link"}}Link Telegram</button>
+          </form>
         {{end}}
       </div>
     </section>

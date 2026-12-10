@@ -395,6 +395,9 @@ func (s *Server) account(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "account", s.page(w, r, "", "My account", s.accountData(r)))
 }
 
+// accountPost changes the caller's own profile, credentials and sessions.
+// Credential changes check the current credentials again; a session alone is
+// not enough.
 func (s *Server) accountPost(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := who(r)
@@ -422,8 +425,8 @@ func (s *Server) accountPost(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "mp_theme", Value: t, Path: "/", MaxAge: 365 * 86400, SameSite: http.SameSiteLaxMode})
 		s.ok(w, r, here, "Theme changed.")
 	case "password":
-		if !auth.VerifyPassword(acc.PasswordHash, r.PostFormValue("current")) {
-			s.failed(w, r, here, errors.New("your current password is wrong"))
+		if err := s.reauth(r, needPassword); err != nil {
+			s.failed(w, r, here, err)
 			return
 		}
 		if r.PostFormValue("password") != r.PostFormValue("confirm") {
@@ -441,15 +444,24 @@ func (s *Server) accountPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = s.DB.DeleteSessionsFor(ctx, acc.ID, id.Session.ID)
+		// A linked Telegram chat approves without the password, so it goes too.
+		_ = s.DB.UnlinkAccount(ctx, acc.ID)
 		s.audit(r, "account.password", acc.Username, nil, nil)
-		s.ok(w, r, here, "Password changed. Other sessions were signed out.")
-	case "codes":
-		step, ok := auth.ValidateTOTPStep(acc.TOTPSecret, r.PostFormValue("code"), time.Now())
-		if ok {
-			ok, _ = s.DB.UseTOTPStep(ctx, acc.ID, step)
+		s.ok(w, r, here, "Password changed. Other sessions were signed out and Telegram was unlinked.")
+	case "move2fa":
+		if err := s.reauth(r, needPassword|needCode); err != nil {
+			s.failed(w, r, here, err)
+			return
 		}
-		if !ok {
-			s.failed(w, r, here, errors.New("enter the current code from your authenticator app (each code works once)"))
+		if err := s.stagePendingTOTP(ctx, id); err != nil {
+			s.failed(w, r, here, err)
+			return
+		}
+		s.audit(r, "account.2fa_move_start", acc.Username, nil, nil)
+		http.Redirect(w, r, s.base+"/2fa/enroll?reset=1", http.StatusSeeOther)
+	case "codes":
+		if err := s.reauth(r, needTOTP); err != nil {
+			s.failed(w, r, here, err)
 			return
 		}
 		codes, err := auth.NewBackupCodes(ctx, s.DB, acc.ID)

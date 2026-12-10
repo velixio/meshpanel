@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,7 +189,7 @@ func TestFreshInstall(t *testing.T) {
 		t.Fatal("key not saved")
 	}
 	joined := strings.Join(fs.calls, "\n")
-	for _, want := range []string{"useradd --system --user-group", "chown root:meshpanel", "systemctl daemon-reload", "systemctl enable --now -- headscale.service"} {
+	for _, want := range []string{"useradd --system --user-group", "chown -h root:meshpanel", "systemctl daemon-reload", "systemctl enable --now -- headscale.service"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in:\n%s", want, joined)
 		}
@@ -288,5 +289,44 @@ func TestReleaseRepo(t *testing.T) {
 		if err := c.Validate(); err == nil {
 			t.Errorf("accepted repo %q", bad)
 		}
+	}
+}
+
+// TestFreshChecksAnExistingConfigDir verifies a configuration directory that
+// is already there must be root-controlled like every other place root writes
+// into: whoever owns it could otherwise redirect root's writes.
+func TestFreshChecksAnExistingConfigDir(t *testing.T) {
+	c, _ := testConfig(t)
+	if slices.Contains(freshWritePaths(c), c.ConfigDir) {
+		t.Fatal("a configuration directory that does not exist yet was listed for checking")
+	}
+	if err := os.Mkdir(c.ConfigDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(freshWritePaths(c), c.ConfigDir) {
+		t.Fatalf("existing configuration directory is not checked: %v", freshWritePaths(c))
+	}
+}
+
+// TestWriteNewNeverChangesOwnershipThroughALink verifies ownership is changed
+// on the name itself: if the temporary file were swapped for a link, root must
+// not hand the link's target to the service group.
+func TestWriteNewNeverChangesOwnershipThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	var chown []string
+	run := func(_ context.Context, name string, args ...string) error {
+		chown = append(chown, filepath.Base(name)+" "+strings.Join(args[:len(args)-1], " "))
+		return nil
+	}
+	path := filepath.Join(dir, "config.yaml")
+	if err := writeNew(context.Background(), run, path, []byte("x\n"), 0640, "root:headscale"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"chown -h root:headscale --"}; !slices.Equal(chown, want) {
+		t.Fatalf("ownership commands = %q, want %q", chown, want)
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.Mode().Perm() != 0640 {
+		t.Fatalf("written file: %v, %v", st, err)
 	}
 }

@@ -80,26 +80,45 @@ func normalizeBackupCode(c string) string {
 	return strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(c)))
 }
 
+// backupCodeAlphabet leaves out the characters people confuse (0/o, 1/i/l).
+const backupCodeAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+
+// newBackupCode returns one code as four groups of four characters: about 79
+// bits, so the stored hashes cannot be searched if the database is copied.
+// Bytes that would favour some letters are drawn again.
+func newBackupCode() (string, error) {
+	const groups, size = 4, 4
+	fair := byte(256 - 256%len(backupCodeAlphabet))
+	out := make([]byte, 0, groups*size+groups-1)
+	var one [1]byte
+	for n := 0; n < groups*size; {
+		if _, err := rand.Read(one[:]); err != nil {
+			return "", err
+		}
+		if one[0] >= fair {
+			continue
+		}
+		if n > 0 && n%size == 0 {
+			out = append(out, '-')
+		}
+		out = append(out, backupCodeAlphabet[int(one[0])%len(backupCodeAlphabet)])
+		n++
+	}
+	return string(out), nil
+}
+
 // NewBackupCodes replaces the account's backup codes with 10 fresh ones and
 // returns them for one-time display. Only hashes are stored.
 func NewBackupCodes(ctx context.Context, d *db.DB, accountID int64) ([]string, error) {
-	const alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
 	codes := make([]string, 10)
 	hashes := make([]string, 10)
 	for i := range codes {
-		raw := make([]byte, 10)
-		if _, err := rand.Read(raw); err != nil {
+		code, err := newBackupCode()
+		if err != nil {
 			return nil, err
 		}
-		var sb strings.Builder
-		for j, b := range raw {
-			if j == 5 {
-				sb.WriteByte('-')
-			}
-			sb.WriteByte(alphabet[int(b)%len(alphabet)])
-		}
-		codes[i] = sb.String()
-		hashes[i] = HashToken(normalizeBackupCode(codes[i]))
+		codes[i] = code
+		hashes[i] = HashToken(normalizeBackupCode(code))
 	}
 	if err := d.ReplaceBackupCodes(ctx, accountID, hashes); err != nil {
 		return nil, err

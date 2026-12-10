@@ -88,7 +88,7 @@ People who are allowed to approve their own devices skip the wait.
   - **0.30 and `main` builds:** meshpanel uses headscale's local unix socket, which needs no API key.
   - Older than 0.29 is not supported.
 - meshpanel runs **on the same machine** as headscale. If the server has no headscale yet, [install it from the UI or CLI](#installing-headscale-from-the-ui-or-cli) after installing meshpanel.
-- A reverse proxy (Caddy, nginx, …) that already terminates HTTPS for headscale. meshpanel serves plain HTTP on port 8030.
+- A reverse proxy (Caddy, nginx, …) that already terminates HTTPS for headscale. meshpanel serves plain HTTP on `127.0.0.1:8030`, reachable from the same machine only unless you change `server.listen`.
 
 ## Quick start
 
@@ -140,7 +140,7 @@ For **nginx**, see [deploy/nginx.conf](deploy/nginx.conf). Keep the `Host` heade
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and put its token in `telegram.token` (or `telegram.token_path`).
 2. Restart meshpanel.
-3. Each person opens **Alerts → Link Telegram** and taps the link. Approvers get approval cards from then on.
+3. Each person opens **Alerts → Link Telegram**, enters their password and taps the link. Approvers get approval cards from then on.
 4. Optional: add the bot to a group, then set the group's id under **Settings → Telegram**.
 
 The bot uses long polling, so it needs no webhook or extra proxy route.
@@ -183,8 +183,9 @@ Headscale rename.
 For password or authenticator recovery, choose **Manage password and two-factor**
 on the user edit page, or open the account under **People → Security**. Admins can
 manage accounts with permissions no greater than their own; owner accounts
-require an owner. Password resets sign out all existing sessions. Two-factor
-resets also remove backup codes and require fresh enrollment at the next sign-in;
+require an owner. Password resets sign out all existing sessions and unlink the
+person's Telegram. Two-factor
+resets do the same, remove backup codes and require fresh enrollment at the next sign-in;
 they do not permanently turn off the two-factor requirement. A Headscale user
 without a linked panel account has no panel password or authenticator to reset.
 
@@ -340,7 +341,7 @@ phone ──► https://hs.example.com/register/hskey-authreq-…   (proxy → m
 
 Everything is in one YAML file. [deploy/config.example.yaml](deploy/config.example.yaml) documents every key.
 
-- Every key can be overridden with an environment variable, for example `MESHPANEL_SERVER_LISTEN=:8030` or `MESHPANEL_TELEGRAM_TOKEN=…`.
+- Every key can be overridden with an environment variable, for example `MESHPANEL_SERVER_LISTEN=127.0.0.1:8030` or `MESHPANEL_TELEGRAM_TOKEN=…`.
 - Secrets can be read from files with `session_secret_path` and `token_path`.
 
 ## CLI
@@ -359,18 +360,24 @@ meshpanel version
 ## Security notes
 
 - **Phone sign-in links:** opening `/register/<id>` never changes anything. Confirming takes a CSRF-protected button, and the page warns against links someone else sent.
-- **2FA:** TOTP secrets are encrypted with a key derived from `session_secret`, and each code works once. Changing `session_secret` invalidates 2FA secrets; fix that with `meshpanel user reset-2fa`.
+- **2FA:** TOTP secrets are encrypted with a key derived from `session_secret`, and each code works once. Changing `session_secret` invalidates 2FA secrets; fix that with `meshpanel user reset-2fa`. Backup codes are 16 characters and stored only as hashes; shorter codes issued by earlier versions keep working until new ones are made.
 - **Sign-in limits:** throttling is per IP and per account+IP. The per-account limit is gentle, so one attacker can't lock a user out everywhere.
-- **Sessions:** server-side, with `HttpOnly` and `SameSite=Lax` cookies. Sessions expire after 7 days idle and 30 days at the most. Logging in issues a fresh session token after 2FA.
+- **Sessions:** server-side, with `HttpOnly` and `SameSite=Lax` cookies. Logging in issues a fresh session token after 2FA.
+  - Sessions expire after 7 days idle and 30 days at the most. For owners and admins, who can manage other accounts, the limits are 1 day idle and 7 days.
+  - Behind HTTPS (`server.cookie_secure: true`) the cookies carry the `__Host-` prefix, so no other host or plain-HTTP page can set them. Upgrading from a version without the prefix signs everyone out once.
+  - Signing someone out, disabling them or changing their role also closes their open browser SSH terminals and live dashboards, within about 15 seconds.
+- **Changing your own credentials:** a signed-in session is not enough. Changing the password, moving two-factor to a new phone, making new backup codes and linking Telegram each ask for the current password or a current code, with the same attempt limits as sign-in. Admins change their own password and two-factor under **My account**, not from **People**.
 - **Requests:** every form is CSRF-protected and cross-origin requests are refused. The CSP allows scripts from meshpanel itself only.
 - **Telegram:**
   - Buttons are random single-use action ids stored on the server. The data inside a button grants nothing by itself.
   - Taps are authorized per person, even in group chats.
-  - Every decision is audited with its channel.
+  - Every decision is audited with its channel, and so is linking or unlinking a chat.
+  - A linked chat approves without a password, so it is treated as a credential: changing or resetting a password or two-factor unlinks it, and the person links it again.
 - **Proxies:** `X-Forwarded-For` is honored only from `server.trusted_proxies`.
-- **Meshpanel updates:** require the release signature verified with the key built into the binary. UI installs require owner confirmation; CLI installs require filesystem access to the staging directory. The private signing key lives in the project's GitHub Actions secrets, never in the repository.
-- **Headscale updates:** the root helper verifies upstream checksums over HTTPS, not Meshpanel release signatures. UI installs require owner confirmation; direct CLI installs require root access and do not use panel authentication or owner confirmation.
-- **Secrets:** meshpanel refuses to start with a short or example `session_secret`.
+- **Meshpanel updates:** require the release signature verified with the key built into the binary, and the signed file must be the one made for the version being installed, so an older signed release cannot be passed off as a newer one. UI installs require owner confirmation; CLI installs require filesystem access to the staging directory. The private signing key lives in the project's GitHub Actions secrets, never in the repository.
+- **Headscale updates:** the root helper verifies upstream checksums over HTTPS, not Meshpanel release signatures. It runs the Headscale binary itself (`version`, `apikeys create`) as the Headscale service's account, not as root. UI installs require owner confirmation; direct CLI installs require root access and do not use panel authentication or owner confirmation.
+- **Secrets:** meshpanel refuses to start with a short or example `session_secret`. New databases and backups are created readable by the service user only.
+- **Machines:** a member can rename and expire their own devices, but only people who administer machines can turn key expiry off.
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 

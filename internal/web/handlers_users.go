@@ -331,7 +331,9 @@ func (s *Server) person(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "person", s.page(w, r, "people", acc.Name(), d))
 }
 
-// personAction manages account access and credentials within the acting administrator's permissions.
+// personAction manages account access and credentials within the acting
+// administrator's permissions. Their own password and two-factor are changed
+// under My account, which checks the current credentials first.
 func (s *Server) personAction(w http.ResponseWriter, r *http.Request) {
 	acc, ok := s.loadPerson(w, r)
 	if !ok {
@@ -340,6 +342,11 @@ func (s *Server) personAction(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := who(r)
 	here := s.base + "/people/" + strconv.FormatInt(acc.ID, 10)
+	if action := r.PathValue("action"); acc.ID == id.Account.ID && (action == "password" || action == "reset2fa") {
+		// My account asks for the current password and code; this page does not.
+		s.failed(w, r, here, errors.New("change your own password and two-factor under My account"))
+		return
+	}
 	switch r.PathValue("action") {
 	case "role":
 		role := r.PostFormValue("role")

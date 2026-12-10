@@ -91,18 +91,20 @@ func (s *Server) machines(w http.ResponseWriter, r *http.Request) {
 }
 
 type machineData struct {
-	Node       hs.Node
-	Owner      *db.Account
-	CanManage  bool
-	CanTags    bool
-	CanRoutes  bool
-	Watching   bool
-	State      string
-	LoginCmd   string
-	Users      []hs.User
-	PendingSet map[string]bool
-	Host       *tailnet.HostInfo
-	CanSSH     bool
+	Node      hs.Node
+	Owner     *db.Account
+	CanManage bool
+	// CanStopExpiry: may turn key expiry off, which keeps a device signed in for good.
+	CanStopExpiry bool
+	CanTags       bool
+	CanRoutes     bool
+	Watching      bool
+	State         string
+	LoginCmd      string
+	Users         []hs.User
+	PendingSet    map[string]bool
+	Host          *tailnet.HostInfo
+	CanSSH        bool
 }
 
 func (s *Server) findNode(r *http.Request) (hs.Node, bool) {
@@ -113,6 +115,7 @@ func (s *Server) findNode(r *http.Request) (hs.Node, bool) {
 	return n, true
 }
 
+// machine renders one machine with the controls the caller may use.
 func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := who(r)
@@ -122,7 +125,7 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := machineData{
-		Node: n, CanManage: perm.CanManageNode(id.Caps, id.Account.HSUser, n),
+		Node: n, CanManage: perm.CanManageNode(id.Caps, id.Account.HSUser, n), CanStopExpiry: id.Caps.Has(perm.WriteMachines),
 		CanTags:   id.Caps.Has(perm.UseTags) && id.Caps.Has(perm.WriteMachines),
 		CanRoutes: id.Caps.Has(perm.WriteNetwork) || id.Caps.Has(perm.WriteMachines),
 		State:     nodeState(n, time.Now()), Users: s.Poller.Users(), PendingSet: map[string]bool{},
@@ -173,6 +176,9 @@ func parseTags(raw string) ([]string, error) {
 	return out, nil
 }
 
+// machineAction applies one change to a machine the caller can see. Each
+// action checks its own permission; owning a device does not allow keeping it
+// signed in forever.
 func (s *Server) machineAction(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := who(r)
@@ -251,6 +257,12 @@ func (s *Server) machineAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		disable := r.PostFormValue("expiry") == "off"
+		// Key expiry is what brings a device back for approval, so the owner
+		// of a device may not switch it off for themselves.
+		if disable && !id.Caps.Has(perm.WriteMachines) {
+			deny()
+			return
+		}
 		if _, err := s.HS.SetKeyExpiryDisabled(ctx, n.ID, disable); err != nil {
 			s.failed(w, r, here, err)
 			return

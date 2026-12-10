@@ -17,12 +17,14 @@ func writeFile(t *testing.T, name, body string) string {
 	return p
 }
 
+// TestLoadDefaults verifies the built-in defaults, including a listener that
+// is reachable from this machine only.
 func TestLoadDefaults(t *testing.T) {
 	c, err := Load("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Server.Listen != ":8030" || c.Server.BasePath != "/admin" {
+	if c.Server.Listen != "127.0.0.1:8030" || c.Server.BasePath != "/admin" {
 		t.Fatalf("server defaults: %+v", c.Server)
 	}
 	if c.Headscale.Socket != "/var/run/headscale/headscale.sock" || c.Headscale.HTTPURL != "http://127.0.0.1:8080" {

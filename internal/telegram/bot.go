@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -285,6 +286,8 @@ func (b *Bot) HandleUpdate(ctx context.Context, u Update) {
 	}
 }
 
+// handleMessage answers the bot's chat commands; linking and unlinking a chat
+// are recorded in the audit log.
 func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	cmd, arg, _ := strings.Cut(strings.TrimSpace(m.Text), " ")
 	cmd = strings.SplitN(cmd, "@", 2)[0]
@@ -313,9 +316,15 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		if acc != nil {
 			name = acc.Name()
 		}
+		b.audit(ctx, acc, "telegram.link", m.From.Display(), map[string]any{"telegram_id": m.From.ID})
 		b.reply(ctx, m.Chat.ID, "✅ Linked to <b>"+html.EscapeString(name)+"</b>. You'll get approvals and alerts here. Send /unlink to stop.")
 	case "/unlink":
-		_ = b.db.UnlinkChat(ctx, m.From.ID)
+		if accID, err := b.db.AccountForChat(ctx, m.From.ID); err == nil {
+			acc, _ := b.db.GetAccount(ctx, accID)
+			if b.db.UnlinkChat(ctx, m.From.ID) == nil {
+				b.audit(ctx, acc, "telegram.unlink", m.From.Display(), map[string]any{"telegram_id": m.From.ID})
+			}
+		}
 		b.reply(ctx, m.Chat.ID, "Unlinked. You won't get messages from meshpanel any more.")
 	case "/pending":
 		b.listPending(ctx, m)
@@ -367,6 +376,8 @@ func (b *Bot) answer(ctx context.Context, id, text string, alert bool) {
 	}
 }
 
+// handleCallback acts on a tapped approval button as the linked account of the
+// person who tapped it, and records the decision in the audit log.
 func (b *Bot) handleCallback(ctx context.Context, cb *CallbackQuery) {
 	data, ok := strings.CutPrefix(cb.Data, "a:")
 	if !ok {
@@ -435,8 +446,32 @@ func (b *Bot) handleCallback(ctx context.Context, cb *CallbackQuery) {
 	default:
 		b.answer(ctx, cb.ID, "Denied", false)
 	}
+	if already == nil {
+		// The audit log is the record of who let a device in; a decision made
+		// from a chat belongs there exactly like one made in the browser.
+		after := map[string]any{"approve": approve, "as_user": act.Arg, "requester": p.RequesterID, "telegram_id": cb.From.ID}
+		if err != nil {
+			after["error"] = err.Error()
+		}
+		b.audit(ctx, acc, p.Kind+".decide", p.AuthID, after)
+	}
 	if decided != nil {
 		b.OnDecided(ctx, decided)
+	}
+}
+
+// audit records an action taken through Telegram in the audit log, attributed
+// to the linked account. A failed write is logged and never blocks the action.
+func (b *Bot) audit(ctx context.Context, acc *db.Account, action, target string, after map[string]any) {
+	e := db.AuditEntry{Channel: "telegram", Action: action, Target: target}
+	if acc != nil {
+		e.ActorID, e.Actor = acc.ID, acc.Username
+	}
+	if raw, err := json.Marshal(after); err == nil {
+		e.After = string(raw)
+	}
+	if err := b.db.InsertAudit(ctx, e); err != nil {
+		slog.Error("telegram: audit write failed", "err", err)
 	}
 }
 

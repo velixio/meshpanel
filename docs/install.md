@@ -86,6 +86,21 @@ polkit.addRule(function(action, subject) {
 Then set `restart_command: "systemctl restart headscale"` and
 `reload_command: "systemctl reload headscale"`.
 
+With polkit in place and no sudo rule installed for meshpanel, take away the
+service's ability to gain privileges at all. Run `sudo systemctl edit meshpanel`
+and add:
+
+```ini
+[Service]
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+```
+
+Then `sudo systemctl restart meshpanel`. Installing or updating Headscale from
+Settings needs sudo and stops working with this drop-in; use
+`sudo meshpanel headscale update` on the server instead.
+
 Before every change meshpanel saves a backup next to the file
 (`config.yaml.meshpanel-<time>.bak`, last 10 kept). It runs
 `headscale configtest` when the binary is available, and restores the backup
@@ -166,6 +181,23 @@ front.
 ```sh
 sudo -u meshpanel meshpanel backup /var/lib/meshpanel/backup-$(date +%F).db
 ```
+
+A backup is a full copy of the database: password hashes, encrypted two-factor
+secrets and session records. It is written readable by its owner only, and the
+command refuses to write over an existing file. Keep copies you move elsewhere
+just as private.
+
+Databases created by meshpanel 0.1.8 or earlier, and backups made with it, may
+be readable by other local users who can reach the directory. meshpanel never
+changes permissions on existing files; check and tighten them yourself:
+
+```sh
+sudo ls -l /var/lib/meshpanel/
+sudo chmod 600 /var/lib/meshpanel/meshpanel.db* /var/lib/meshpanel/backup-*.db
+```
+
+`meshpanel.db*` includes the `-wal` and `-shm` files SQLite keeps beside the
+database.
 
 ## Sudo capability errors
 

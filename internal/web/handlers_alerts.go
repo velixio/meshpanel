@@ -234,11 +234,20 @@ func (s *Server) quietPost(w http.ResponseWriter, r *http.Request) {
 	s.ok(w, r, s.base+"/alerts", "Quiet hours saved.")
 }
 
+// telegramLink creates the one-time link that attaches a Telegram chat to the
+// caller's account, after checking their password again.
 func (s *Server) telegramLink(w http.ResponseWriter, r *http.Request) {
 	if s.TG == nil {
 		s.failed(w, r, s.base+"/alerts", errors.New("Telegram is not configured on this server"))
 		return
 	}
+	// A linked chat approves devices without the password or two-factor, so
+	// attaching one takes more than a signed-in session.
+	if err := s.reauth(r, needPassword); err != nil {
+		s.failed(w, r, s.base+"/alerts", err)
+		return
+	}
+	s.audit(r, "telegram.link_start", who(r).Account.Username, nil, nil)
 	link, err := s.TG.LinkURL(r.Context(), who(r).Account.ID)
 	if err != nil {
 		s.failed(w, r, s.base+"/alerts", err)

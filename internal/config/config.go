@@ -108,7 +108,10 @@ type Log struct {
 func Default() *Config {
 	return &Config{
 		Server: Server{
-			Listen:       ":8030",
+			// Loopback only: the panel speaks plain HTTP and trusts the proxy
+			// in front of it, so it must not answer on a public interface
+			// unless the operator asks for that.
+			Listen:       "127.0.0.1:8030",
 			BasePath:     "/admin",
 			CookieSecure: true,
 		},

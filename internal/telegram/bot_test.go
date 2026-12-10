@@ -281,3 +281,45 @@ func TestOwnApproverCannotApproveAsOtherUser(t *testing.T) {
 		t.Fatal("own-only approver got the user picker")
 	}
 }
+
+// auditActions lists recorded audit actions with their channel, oldest first.
+func auditActions(t *testing.T, d *db.DB) []string {
+	t.Helper()
+	entries, err := d.ListAudit(context.Background(), db.AuditFilter{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for i := len(entries) - 1; i >= 0; i-- {
+		out = append(out, entries[i].Channel+":"+entries[i].Action+":"+entries[i].Actor)
+	}
+	return out
+}
+
+// TestTelegramDecisionIsAudited verifies approvals made in Telegram reach the audit log.
+func TestTelegramDecisionIsAudited(t *testing.T) {
+	v := setup(t)
+	p := v.pending(t)
+	v.bot.NotifyPending(context.Background(), p)
+	tap(v, 1001, buttonData(t, v.tg.byMethod("sendMessage")[0], "Approve"))
+	got := auditActions(t, v.d)
+	if len(got) != 1 || got[0] != "telegram:register.decide:anna" {
+		t.Fatalf("audit after a Telegram approval: %v", got)
+	}
+}
+
+// TestTelegramLinkAndUnlinkAreAudited verifies attaching and detaching a chat is recorded.
+func TestTelegramLinkAndUnlinkAreAudited(t *testing.T) {
+	v := setup(t)
+	ctx := context.Background()
+	if err := v.d.CreateLinkToken(ctx, "linktoken", v.ravi.ID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	from := &User{ID: 1000, Username: "ravi_tg"}
+	v.bot.HandleUpdate(ctx, Update{Message: &Message{From: from, Chat: Chat{ID: 1000, Type: "private"}, Text: "/start linktoken"}})
+	v.bot.HandleUpdate(ctx, Update{Message: &Message{From: from, Chat: Chat{ID: 1000, Type: "private"}, Text: "/unlink"}})
+	got := auditActions(t, v.d)
+	if len(got) != 2 || got[0] != "telegram:telegram.link:ravi" || got[1] != "telegram:telegram.unlink:ravi" {
+		t.Fatalf("audit after linking and unlinking: %v", got)
+	}
+}

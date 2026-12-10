@@ -33,7 +33,9 @@ func fakeRelease(t *testing.T, tag string, priv ed25519.PrivateKey) *httptest.Se
 	}
 	bin := []byte("#!/bin/sh\necho updated\n")
 	sum := sha256.Sum256(bin)
-	sums := hex.EncodeToString(sum[:]) + "  " + asset + "\n"
+	// A release's signed list names the bare binary and the versioned archive.
+	sums := hex.EncodeToString(sum[:]) + "  " + asset + "\n" +
+		strings.Repeat("0", 64) + "  " + strings.Replace(asset, "meshpanel_", "meshpanel_"+strings.TrimPrefix(tag, "v")+"_", 1) + ".tar.gz\n"
 	sig := ed25519.Sign(priv, []byte(sums))
 	var srv *httptest.Server
 	mux := http.NewServeMux()

@@ -71,6 +71,9 @@ archives:
   - id: binary
     formats: [binary]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+  # The in-app updater requires this archive's versioned name in the signed
+  # checksums.txt: it is what ties a signed list to one release. Renaming it
+  # stops every installed panel from accepting updates.
   - id: archive
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"

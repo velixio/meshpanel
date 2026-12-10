@@ -241,6 +241,8 @@ func visibleTo(id *identity, ev events.Event) bool {
 	return id.Scope.All || (ev.HSUser != "" && ev.HSUser == id.Scope.HSUser)
 }
 
+// ws streams event kinds to the dashboard for live updates, for as long as
+// the session it was opened with stays valid.
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	id := who(r)
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.originPatterns(r)})
@@ -248,7 +250,14 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.CloseNow()
-	ctx := c.CloseRead(r.Context())
+	ctx, stop := context.WithCancel(c.CloseRead(r.Context()))
+	defer stop()
+	// Events are filtered by the permissions the stream was opened with, so it
+	// ends when the session is revoked or those permissions change; the page
+	// reconnects with whatever the account may see now.
+	go s.watchAccess(ctx, id, stop, func(now *identity) bool {
+		return now.Caps == id.Caps && now.Account.HSUser == id.Account.HSUser
+	})
 	ch, cancel := s.Bus.Subscribe(64)
 	defer cancel()
 	ping := time.NewTicker(30 * time.Second)

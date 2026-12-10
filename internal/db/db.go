@@ -30,6 +30,8 @@ type DB struct {
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
+// A database it creates is readable by its owner only; the permissions of an
+// existing one are left alone.
 func Open(path string) (*DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -45,6 +47,12 @@ func Open(path string) (*DB, error) {
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return nil, &AccessError{Path: filepath.Dir(path), Err: err}
+	}
+	// A brand-new database starts private to the service user: it will hold
+	// password hashes, sealed 2FA secrets and session hashes. SQLite gives its
+	// WAL and SHM files the same mode. An existing file is never touched.
+	if err := createPrivate(path); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, &AccessError{Path: path, Err: err}
 	}
 	d, err := openSQLite(path, false)
 	if err != nil {
@@ -140,10 +148,29 @@ func (d *DB) migrate() error {
 	return nil
 }
 
-// Backup writes a consistent snapshot of the database to dest.
+// createPrivate creates an empty file only its owner can read or write. It
+// fails with fs.ErrExist when anything, including a symlink, is already there.
+func createPrivate(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// Backup writes a consistent snapshot of the database to dest. The snapshot is
+// a full copy of every secret the database holds, so dest must not exist yet
+// and is created readable by its owner only.
 func (d *DB) Backup(ctx context.Context, dest string) error {
-	_, err := d.SQL.ExecContext(ctx, `VACUUM INTO ?`, dest)
-	return err
+	if err := createPrivate(dest); err != nil {
+		return err
+	}
+	// VACUUM INTO accepts an empty file and keeps its mode.
+	if _, err := d.SQL.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
+		os.Remove(dest)
+		return err
+	}
+	return nil
 }
 
 func (d *DB) GetSetting(ctx context.Context, key string) string {

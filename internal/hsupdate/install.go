@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -112,6 +113,7 @@ func within(parent, path string) bool {
 var versionRE = regexp.MustCompile(`(?:^|\s)(v?\d+\.\d+\.\d+)(?:$|\s)`)
 
 // Current reads the installed binary's version without contacting the panel.
+// Run by root, it executes the binary as the Headscale service's own account.
 func Current(ctx context.Context, c Config) (string, error) {
 	if err := trustedPath(c.Binary); err != nil {
 		return "", err
@@ -124,7 +126,20 @@ func Current(ctx context.Context, c Config) (string, error) {
 	if !ok || stat.Uid != 0 || !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 {
 		return "", errors.New("Headscale binary must be a root-owned regular file, not writable by group or others")
 	}
-	out, err := exec.CommandContext(ctx, c.Binary, "version").CombinedOutput()
+	// As root, hand the binary no more than the service it belongs to has.
+	account := ""
+	if os.Geteuid() == 0 {
+		if account, err = serviceAccount(ctx, SystemctlShow, c.Service); err != nil {
+			return "", err
+		}
+	}
+	who, err := identityFor(account, os.Geteuid(), user.Lookup)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, c.Binary, "version")
+	who.apply(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("Headscale version: %w", err)
 	}

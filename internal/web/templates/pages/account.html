@@ -42,7 +42,14 @@
     <div class="bd stack">
       <p class="small muted">{{$d.Codes}} backup codes left.</p>
       <form class="inline-form" method="post" action="{{.Base}}/account/codes">{{template "csrf" .CSRF}}<input class="input mono" name="code" inputmode="numeric" maxlength="6" placeholder="current code" required aria-label="Current code"><button class="btn">New backup codes</button></form>
-      <a class="btn" href="{{.Base}}/2fa/enroll?reset=1">{{icon "phone"}}Move to a new phone</a>
+      <hr style="margin:4px 0">
+      <p class="small muted">Got a new phone? Confirm it's you, then scan a new code. Your old authenticator stops working.</p>
+      <form class="stack" method="post" action="{{.Base}}/account/move2fa" hx-boost="false">{{template "csrf" .CSRF}}
+        <input type="text" name="username" value="{{.Me.Username}}" autocomplete="username" hidden>
+        <label class="field">Current password<input class="input" type="password" name="current" autocomplete="current-password" required></label>
+        <label class="field">Current code or a backup code<input class="input mono" name="code" autocomplete="one-time-code" maxlength="24" required></label>
+        <div><button class="btn">{{icon "phone"}}Move to a new phone</button></div>
+      </form>
     </div>
   </section>
   <section class="card">

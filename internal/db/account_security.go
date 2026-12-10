@@ -5,8 +5,9 @@ import (
 	"database/sql"
 )
 
-// changeAccountSecurity applies credential changes and revokes all sessions in
-// one transaction, so failed cleanup cannot leave partially reset credentials.
+// changeAccountSecurity applies credential changes and revokes all sessions,
+// the Telegram link and unused link tokens in one transaction, so failed
+// cleanup cannot leave partially reset credentials.
 func (d *DB) changeAccountSecurity(ctx context.Context, id int64, change func(*sql.Tx) error) error {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
@@ -24,6 +25,14 @@ func (d *DB) changeAccountSecurity(ctx context.Context, id int64, change func(*s
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE account_id = ?`, id); err != nil {
+		return err
+	}
+	// A linked Telegram chat decides approvals without the password or
+	// two-factor, so it is a credential too and is revoked with them.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM telegram_links WHERE account_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM telegram_link_tokens WHERE account_id = ?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()

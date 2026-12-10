@@ -67,6 +67,8 @@ func (s *Server) sshPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "ssh", s.page(w, r, "machines", "SSH · "+n.DisplayName(), d))
 }
 
+// sshWS carries one browser SSH session over a WebSocket and keeps checking,
+// for as long as it is open, that its owner may still have it.
 func (s *Server) sshWS(w http.ResponseWriter, r *http.Request) {
 	user := r.URL.Query().Get("user")
 	if !loginNameRe.MatchString(user) {
@@ -90,6 +92,12 @@ func (s *Server) sshWS(w http.ResponseWriter, r *http.Request) {
 	rows, _ := strconv.Atoi(r.URL.Query().Get("r"))
 	term := newWSTerm(ctx, c, cancel)
 	go term.readLoop()
+	// The shell runs as this person's tailnet identity on this machine: it
+	// ends when they are signed out or disabled, lose browser SSH, are linked
+	// to another headscale user or can no longer see the machine.
+	go s.watchAccess(ctx, id, cancel, func(now *identity) bool {
+		return now.Caps.Has(perm.WebSSH) && now.Account.HSUser == id.Account.HSUser && now.Scope.Node(n)
+	})
 
 	target := n.IPAddresses[0]
 	started := time.Now()

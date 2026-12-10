@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -263,19 +262,6 @@ type FreshInstaller struct {
 	KeyPath string // default APIKeyPath
 }
 
-// output runs a fixed executable and returns its standard output only, so log
-// lines on standard error cannot be mistaken for the result.
-func output(ctx context.Context, name string, args ...string) ([]byte, error) {
-	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
-}
-
 // absent fails unless path does not exist at all, symlinks included.
 func absent(path, what string) error {
 	if _, err := os.Lstat(path); err == nil {
@@ -309,7 +295,8 @@ func emptyOrAbsentDir(path string) (exists bool, err error) {
 }
 
 // writeNew writes data to a temporary file beside path and renames it into
-// place, so a partly written file is never visible under the final name.
+// place, so a partly written file is never visible under the final name. Mode
+// and ownership are set without following links.
 func writeNew(ctx context.Context, run func(context.Context, string, ...string) error, path string, data []byte, mode os.FileMode, owner string) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".meshpanel-install-")
 	if err != nil {
@@ -318,14 +305,17 @@ func writeNew(ctx context.Context, run func(context.Context, string, ...string) 
 	tmp := f.Name()
 	defer os.Remove(tmp)
 	_, err = f.Write(data)
+	if err == nil {
+		// On the open file, so the mode lands on what was just written even
+		// if the name is replaced meanwhile.
+		err = f.Chmod(mode)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Chmod(tmp, mode)
-	}
 	if err == nil && owner != "" {
-		err = run(ctx, "/usr/bin/chown", owner, "--", tmp)
+		// -h: never follow a link planted under the temporary name.
+		err = run(ctx, "/usr/bin/chown", "-h", owner, "--", tmp)
 	}
 	if err == nil {
 		err = os.Rename(tmp, path)
@@ -349,7 +339,9 @@ func (f FreshInstaller) Install(ctx context.Context, binary string, configYAML [
 		run = command
 	}
 	if out == nil {
-		out = output
+		// The only command this runs is the freshly installed Headscale
+		// binary, which gets the service account's identity, not root's.
+		out = outputAs(serviceUser)
 	}
 	unitDir, keyPath := f.UnitDir, f.KeyPath
 	if unitDir == "" {
@@ -491,6 +483,17 @@ func lastLine(b []byte) string {
 	return strings.TrimSpace(lines[len(lines)-1])
 }
 
+// freshWritePaths lists the directories a fresh installation writes into as
+// root. The configuration directory is included when it already exists: its
+// owner could otherwise swap the files root is writing there.
+func freshWritePaths(c Config) []string {
+	paths := []string{filepath.Dir(c.BackupDir), filepath.Dir(c.Binary), filepath.Dir(c.ConfigDir), filepath.Dir(c.DataDir), DefaultUnitDir, filepath.Dir(APIKeyPath)}
+	if _, err := os.Lstat(c.ConfigDir); err == nil {
+		paths = append(paths, c.ConfigDir)
+	}
+	return paths
+}
+
 // Fresh downloads the latest release, verifies it, renders its configuration
 // and installs it. want, when set, is the release the owner confirmed; a
 // different latest release is refused so nothing unconfirmed is installed.
@@ -503,7 +506,7 @@ func Fresh(ctx context.Context, c Config, want string, s Settings) (string, erro
 		return "", err
 	}
 	// Every directory root writes into must be root-controlled up to "/".
-	for _, p := range []string{filepath.Dir(c.BackupDir), filepath.Dir(c.Binary), filepath.Dir(c.ConfigDir), filepath.Dir(c.DataDir), DefaultUnitDir, filepath.Dir(APIKeyPath)} {
+	for _, p := range freshWritePaths(c) {
 		if err := trustedPath(p); err != nil {
 			return "", err
 		}

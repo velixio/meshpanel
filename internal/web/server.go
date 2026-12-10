@@ -140,6 +140,9 @@ type Server struct {
 	// setupToken gates first-run setup, so whoever reaches the port first
 	// can't claim the owner account. It's printed to the log at startup.
 	setupToken string
+	// accessRecheck is how often an open terminal or event stream confirms
+	// its session and permissions still hold.
+	accessRecheck time.Duration
 }
 
 func New(d Deps) (*Server, error) {

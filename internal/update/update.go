@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -171,6 +172,29 @@ func assetName() string {
 	default:
 		return "meshpanel_linux_" + runtime.GOARCH
 	}
+}
+
+// versionedAsset is the name of this platform's release archive for tag, e.g.
+// meshpanel_0.2.0_linux_amd64.tar.gz. The bare binary is named the same in
+// every release, so the archive's entry in the signed checksum list is what
+// ties that list to one release.
+func versionedAsset(tag string) string {
+	return strings.Replace(assetName(), "meshpanel_", "meshpanel_"+strings.TrimPrefix(tag, "v")+"_", 1) + ".tar.gz"
+}
+
+// checksumForRelease returns the bare binary's checksum from a signed list,
+// provided the list was made for tag. A signature proves a list is genuine,
+// not which release it belongs to: without this check an old, vulnerable
+// release's files could be presented, or relabelled on disk, as a newer one.
+func checksumForRelease(sums []byte, tag string) (string, error) {
+	if _, ok := checksumFor(sums, versionedAsset(tag)); !ok {
+		return "", fmt.Errorf("the signed checksums are not those of %s (no %s); refusing to install", tag, versionedAsset(tag))
+	}
+	want, ok := checksumFor(sums, assetName())
+	if !ok {
+		return "", fmt.Errorf("%s is not listed in the signed checksums", assetName())
+	}
+	return want, nil
 }
 
 // ---------- checking ----------
@@ -326,9 +350,9 @@ func (u *Updater) Install(ctx context.Context, rel *Release) error {
 	if err := verifySignature(u.Key, sums, sig); err != nil {
 		return err
 	}
-	want, ok := checksumFor(sums, name)
-	if !ok {
-		return fmt.Errorf("%s is not listed in the signed checksums", name)
+	want, err := checksumForRelease(sums, rel.Tag)
+	if err != nil {
+		return err
 	}
 
 	dir := u.stageDir()
@@ -410,9 +434,10 @@ func staged(dir, current string, key ed25519.PublicKey) (bin, tag string, err er
 	if err := verifySignature(key, sums, sig); err != nil {
 		return "", "", err
 	}
-	want, ok := checksumFor(sums, assetName())
-	if !ok {
-		return "", "", ErrNoAsset
+	// VERSION is not signed; the signed list has to agree with it.
+	want, err := checksumForRelease(sums, tag)
+	if err != nil {
+		return "", "", err
 	}
 	bin = filepath.Join(d, "meshpanel")
 	f, err := os.Open(bin)
@@ -434,6 +459,13 @@ func staged(dir, current string, key ed25519.PublicKey) (bin, tag string, err er
 // returns only when there is nothing to switch to or the switch failed.
 func ExecStaged(dir, current string) { execStaged(dir, current, PublicKey()) }
 
+// stagedEnv tells a process started from a stage which release that stage
+// claimed to be.
+const stagedEnv = "MESHPANEL_STAGED_UPDATE"
+
+// execStaged replaces the process with a verified staged update. It returns
+// when there is nothing to switch to, the stage does not verify, or this
+// process was itself just started from that same stage.
 func execStaged(dir, current string, key ed25519.PublicKey) {
 	if _, ok := ParseVersion(current); !ok {
 		return
@@ -455,9 +487,16 @@ func execStaged(dir, current string, key ed25519.PublicKey) {
 		}
 		return
 	}
+	if os.Getenv(stagedEnv) == tag {
+		// This process came from that stage and still is not that version:
+		// starting it again would loop forever.
+		slog.Warn("ignoring a staged update that does not run as the version it claims", "staged", tag, "running", current)
+		return
+	}
 	slog.Info("starting the staged update", "from", current, "to", tag)
 	args := append([]string{bin}, os.Args[1:]...)
-	if err := syscall.Exec(bin, args, os.Environ()); err != nil {
+	env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, stagedEnv+"=") }), stagedEnv+"="+tag)
+	if err := syscall.Exec(bin, args, env); err != nil {
 		slog.Error("could not start the staged update; continuing with the current version", "err", err)
 	}
 }

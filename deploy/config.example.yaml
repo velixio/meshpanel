@@ -1,9 +1,11 @@
 # meshpanel configuration. Every key can also be set with an environment
-# variable: MESHPANEL_<SECTION>_<KEY>, e.g. MESHPANEL_SERVER_LISTEN=":8030".
+# variable: MESHPANEL_<SECTION>_<KEY>, e.g. MESHPANEL_SERVER_LISTEN="127.0.0.1:8030".
 
 server:
   # Address meshpanel listens on. Plain HTTP: put your reverse proxy in front.
-  listen: ":8030"
+  # The default answers on this machine only. Use "0.0.0.0:8030" only when the
+  # proxy runs on another host, and firewall the port to that proxy.
+  listen: "127.0.0.1:8030"
   # Dashboard prefix. /register/* and /auth/* are always served at the root.
   base_path: "/admin"
   # The public URL phones use (same as headscale's server_url).
