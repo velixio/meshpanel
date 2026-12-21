@@ -3,7 +3,7 @@ module github.com/meshpanel/meshpanel
 go 1.27.5
 
 require (
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
 	golang.org/x/crypto v0.61.0
